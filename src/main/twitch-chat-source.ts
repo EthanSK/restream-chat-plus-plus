@@ -1,3 +1,4 @@
+// Direct Twitch auth, sending and EventSub lifecycle; failures must reach the same recovery owner. — GPT-6.1 Sol
 import { EventEmitter } from 'node:events';
 import { shell } from 'electron';
 import WebSocket from 'ws';
@@ -204,7 +205,16 @@ export class TwitchChatSource extends EventEmitter {
   async send(text: string): Promise<DirectChatSendResult> {
     const creds = loadTwitchCreds();
     const token = await this.ensureValidToken();
-    if (!creds || token.kind !== 'ok' || !this.userId || this.state.status !== 'connected') {
+    if (token.kind !== 'ok') {
+      this.recoverAuthorizationFailure(token);
+      return { ok: false, error: token.detail, authorizationRequired: token.kind === 'invalid' };
+    }
+    if (!creds) {
+      const detail = 'Twitch app registration is unavailable.';
+      this.recoverAuthorizationFailure({ kind: 'transient', detail });
+      return { ok: false, error: detail };
+    }
+    if (!this.userId || this.state.status !== 'connected') {
       return { ok: false, error: 'Twitch chat is not connected.' };
     }
     return sendTwitchChatMessage({
@@ -469,6 +479,22 @@ export class TwitchChatSource extends EventEmitter {
     this.setState('disconnected', detail);
   }
 
+  /**
+   * A working EventSub socket does not prove the sending token works. Send/viewer refresh
+   * failures could leave a green source without entering managed session recovery.
+   * Reuse the existing retry/revocation owners without resending text.
+   * Found and fixed by GPT-6.1 Sol.
+   */
+  private recoverAuthorizationFailure(failure: AuthorizationRejected | AuthorizationDeferred): void {
+    if (!this.wantsConnection) return;
+    if (failure.kind === 'invalid') {
+      this.requireReauthorization(failure.detail);
+      return;
+    }
+    if (!this.reconnectTimer) this.log('authorization-recovery', { kind: failure.kind, detail: failure.detail });
+    this.scheduleReconnect(failure.detail);
+  }
+
   private openEventSub(url: string, subscribe: boolean): void {
     const socket = new WebSocket(url);
     const prior = this.socket;
@@ -637,7 +663,11 @@ export class TwitchChatSource extends EventEmitter {
   private async refreshViewerCount(): Promise<void> {
     const creds = loadTwitchCreds();
     const token = await this.ensureValidToken();
-    if (!creds || token.kind !== 'ok' || !this.userId || !this.wantsConnection) return;
+    if (token.kind !== 'ok') {
+      this.recoverAuthorizationFailure(token);
+      return;
+    }
+    if (!creds || !this.userId || !this.wantsConnection) return;
     try {
       const url = new URL(STREAMS_URL);
       url.searchParams.set('user_id', this.userId);

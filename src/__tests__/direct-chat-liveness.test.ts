@@ -1,3 +1,4 @@
+// Exercises real provider adapters with fake transports, including recovery without app restarts. — GPT-6.1 Sol
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-var-requires */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Store, StoreSchema } from '../main/store';
@@ -318,6 +319,74 @@ describe.sequential('direct chat liveness recovery', () => {
     });
     source.stop();
   });
+
+  it.each((['network', 'server', 'revoked'] as const).flatMap((failure) =>
+    (['send', 'viewer-poll'] as const).map((trigger) => ({ failure, trigger }))))(
+    'recovers a connected Twitch sender after an expired-token $failure failure from $trigger without restarting',
+    async ({ failure, trigger }) => {
+      const store = makeStore({
+        twitchTokenEnc: encrypted({
+          accessToken: 'access', refreshToken: 'refresh',
+          expiresAt: Date.now() + 61_000,
+          scope: ['user:read:chat', 'user:write:chat'],
+        }),
+      });
+      const source = new TwitchChatSource(store);
+      const originalFetch = vi.mocked(fetch).getMockImplementation();
+      if (!originalFetch) throw new Error('Missing provider fixture');
+      let isFailing = true;
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input) === 'https://id.twitch.tv/oauth2/token') {
+          if (isFailing && failure === 'network') throw new TypeError('fetch failed');
+          if (isFailing) return new Response('{}', { status: failure === 'revoked' ? 400 : 503 });
+          return okJson({ access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 14_400,
+            scope: ['user:read:chat', 'user:write:chat'] });
+        }
+        if (String(input) === 'https://api.twitch.tv/helix/chat/messages') {
+          return okJson({ data: [{ is_sent: true, message_id: 'sent-once' }] });
+        }
+        return originalFetch(input, init);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        await source.start();
+        const originalSocket = WS.instances[0];
+        originalSocket.emit('open');
+        originalSocket.emit('message', JSON.stringify({ metadata: { message_type: 'session_welcome' },
+          payload: { session: { id: 'original' } } }));
+        await vi.waitFor(() => expect(source.getState().status).toBe('connected'));
+        vi.setSystemTime(Date.now() + 2_000);
+        if (trigger === 'viewer-poll') await vi.advanceTimersByTimeAsync(30_000);
+
+        const result = await source.send('first attempt');
+        expect(result).toMatchObject({ ok: false, authorizationRequired: failure === 'revoked' });
+        expect(result.error).not.toBe('Twitch chat is not connected.');
+        expect(source.getState().status).toBe(failure === 'revoked' ? 'disconnected' : 'connecting');
+        expect(!!store.get('twitchTokenEnc')).toBe(failure !== 'revoked');
+        expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/chat/messages'))).toHaveLength(0);
+        if (failure === 'revoked') return;
+
+        // Repeated failed sends share the existing one retry timer, rather than growing a retry loop. — GPT-6.1 Sol
+        const timerCount = vi.getTimerCount();
+        await source.send('another failed attempt');
+        expect(vi.getTimerCount()).toBe(timerCount);
+        isFailing = false;
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(WS.instances).toHaveLength(2);
+        expect(originalSocket.readyState).toBe(WS.CLOSED);
+        const replacement = WS.instances[1];
+        replacement.emit('open');
+        replacement.emit('message', JSON.stringify({ metadata: { message_type: 'session_welcome' },
+          payload: { session: { id: 'recovered' } } }));
+        await vi.waitFor(() => expect(source.getState().status).toBe('connected'));
+        await expect(source.send('recovered send')).resolves.toMatchObject({ ok: true, messageId: 'sent-once' });
+        expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/chat/messages'))).toHaveLength(1);
+      } finally {
+        source.stop();
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 
   it('coalesces simultaneous Twitch token refreshes', async () => {
     let resolveRefresh: ((response: Response) => void) | undefined;

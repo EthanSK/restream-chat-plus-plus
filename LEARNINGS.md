@@ -1,5 +1,21 @@
 # Learnings
 
+## Twitch green status with failed sending — 6 December 2026
+
+The EventSub receiving socket can stay healthy when the expiring sending token
+cannot refresh. `send` collapsed every token failure into “not connected,” while
+the viewer poll silently returned; neither entered managed recovery. Preserve
+the exact token failure, send temporary failures through the existing coalesced
+reconnect timer, and use the existing reauthorization path for explicit rejection.
+Do not clear authorization for a network outage, add another timer, resend text,
+or change the fan-out's successful-destination deduplication. Regression tests
+exercise network/503/revoked refresh outcomes from both sends and viewer polls,
+recovery without restarting, single timers/sockets and final stop cleanup.
+
+The incident log proves refresh/network failures and recovery after restart,
+but the old generic send error did not retain which prerequisite failed on
+each pre-restart send. Do not claim the precise network failure was proven.
+
 ## Clear Chat keeps saved messages — 27 November 2026
 
 The local history database still had its arrival counter but had lost its earlier
