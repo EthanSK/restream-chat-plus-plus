@@ -1,5 +1,19 @@
 # Learnings
 
+## Blank Restream sign-in after a network outage — 12 December 2026
+
+The login page timed out while the saved grant was recovering. Logging the
+failed navigation alone left the empty window and its callback port open.
+Closing it then forced the toolbar to signed out even though the feed was
+back. Signing in again opened a second feed with paired heartbeats.
+
+Reject the affected login on a real navigation failure so its existing
+cleanup runs. Leave replacement navigations and independent session recovery
+alone. A cancelled login cannot sign out a recovered session. Successful
+sign-in cancels the pending recovery retry and starts chat through the same
+socket replacement path as reconnect. Test repeated starts with both live
+and backing-off sockets, including late events from the retired socket.
+
 ## Twitch green status with failed sending — 6 December 2026
 
 The EventSub receiving socket can stay healthy when the expiring sending token

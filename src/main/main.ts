@@ -969,85 +969,81 @@ app.on('ready', async () => {
     return result.ok; // Sending cookies are separate from receiving OAuth; never sign out or replay messages to repair them.
   });
   ipcMain.handle(IPC.AUTH_START, async () => {
+    // Closing or failing a sign-in window does not change the session. Preserve any automatic recovery and its status. Found and fixed by GPT-6.3 Astra.
+    const tok = await oauth.authenticate();
+    cancelTransientRefreshRetry();
+    chat.setToken(tok.accessToken);
+    chat.start();
+    // v0.1.94 — hand the fresh sign-in token to the viewer-stats socket
+    // too (it uses the same OAuth bearer; see viewer-stats-core.ts).
+    viewerStats.setToken(tok.accessToken);
+    viewerStats.start();
+    const status: AuthStatus = {
+      authenticated: true,
+      scope: tok.scope,
+      expiresAt: tok.expiresAt,
+    };
+    mainWindow?.webContents.send(IPC.AUTH_STATUS, status); // Receiving is ready now; an unfinished website login must not hide incoming chat.
+    // v0.1.62 — guarantee chat-partition cookies are present before
+    // declaring the app send-ready. The v0.1.59 ad-hoc → v0.1.61 signed
+    // Developer ID transition split the app's auth state: OAuth token
+    // got repaired by sign-in, but the `persist:restream-oauth`
+    // chat-partition cookies (`accessXsrfToken`, `refreshToken`,
+    // `refreshXsrfToken`) were wiped because codesigning a different
+    // identity flipped the partition's scope. From that point on every
+    // `sendChatText` hit the `no-session-cookies` bail-out at the
+    // pre-`performSend` cookie gate.
+    //
+    // The OAuth callback writes ONLY analytics cookies (the OAuth flow
+    // doesn't pass through chat.restream.io itself), so the hidden
+    // cookie-provisioner must run after every fresh sign-in to harvest
+    // the chat-session cookies from chat.restream.io. If the headless
+    // attempt fails we surface a visible window so the user can
+    // complete the handshake interactively — much better UX than the
+    // silent "everything looks signed in, every send fails" state Ethan
+    // hit on v0.1.61. Errors swallowed so a transient cookie hydration
+    // failure doesn't gate the auth path; the renderer can still try
+    // to send (and will get the `no-session-cookies` preflight log
+    // row if cookies still aren't there).
     try {
-      const tok = await oauth.authenticate();
-      chat.setToken(tok.accessToken);
-      chat.start();
-      // v0.1.94 — hand the fresh sign-in token to the viewer-stats socket
-      // too (it uses the same OAuth bearer; see viewer-stats-core.ts).
-      viewerStats.setToken(tok.accessToken);
-      viewerStats.start();
-      const status: AuthStatus = {
-        authenticated: true,
-        scope: tok.scope,
-        expiresAt: tok.expiresAt,
-      };
-      mainWindow?.webContents.send(IPC.AUTH_STATUS, status); // Receiving is ready now; an unfinished website login must not hide incoming chat.
-      // v0.1.62 — guarantee chat-partition cookies are present before
-      // declaring the app send-ready. The v0.1.59 ad-hoc → v0.1.61 signed
-      // Developer ID transition split the app's auth state: OAuth token
-      // got repaired by sign-in, but the `persist:restream-oauth`
-      // chat-partition cookies (`accessXsrfToken`, `refreshToken`,
-      // `refreshXsrfToken`) were wiped because codesigning a different
-      // identity flipped the partition's scope. From that point on every
-      // `sendChatText` hit the `no-session-cookies` bail-out at the
-      // pre-`performSend` cookie gate.
-      //
-      // The OAuth callback writes ONLY analytics cookies (the OAuth flow
-      // doesn't pass through chat.restream.io itself), so the hidden
-      // cookie-provisioner must run after every fresh sign-in to harvest
-      // the chat-session cookies from chat.restream.io. If the headless
-      // attempt fails we surface a visible window so the user can
-      // complete the handshake interactively — much better UX than the
-      // silent "everything looks signed in, every send fails" state Ethan
-      // hit on v0.1.61. Errors swallowed so a transient cookie hydration
-      // failure doesn't gate the auth path; the renderer can still try
-      // to send (and will get the `no-session-cookies` preflight log
-      // row if cookies still aren't there).
-      try {
-        const cookieState = await ensureRestreamChatCookies({
-          parentWindow: mainWindow,
-          interactiveFallback: true,
-        });
-        if (!cookieState.ok) {
-          console.warn(
-            '[main] ensureRestreamChatCookies after auth: ok=false reason=' +
-              cookieState.reason +
-              ' cookieCount=' +
-              cookieState.cookieCount,
-          );
-          // v0.1.69 (voice 4015): cookie repair returning ok=false after
-          // a fresh sign-in is the v0.1.62 split-auth signature in the
-          // making — record so we can spot post-Sparkle-update users who
-          // still need a manual cookie repair.
-          appendErrorLog({
-            subsystem: 'main',
-            phase: 'main.post-auth-cookie-not-ok',
-            errorMessage: `cookie repair after auth ok=false reason=${cookieState.reason}`,
-            context: {
-              reason: cookieState.reason,
-              cookieCount: cookieState.cookieCount,
-              hasXsrf: cookieState.hasXsrf,
-            },
-          });
-        }
-      } catch (cookieErr) {
-        console.error('[main] ensureRestreamChatCookies threw', cookieErr);
-        // v0.1.69 (voice 4015): a thrown cookie-repair is rarer than a
-        // non-ok one but worth flagging — the user is "signed in" per
-        // OAuth but no send will work until they restart.
+      const cookieState = await ensureRestreamChatCookies({
+        parentWindow: mainWindow,
+        interactiveFallback: true,
+      });
+      if (!cookieState.ok) {
+        console.warn(
+          '[main] ensureRestreamChatCookies after auth: ok=false reason=' +
+            cookieState.reason +
+            ' cookieCount=' +
+            cookieState.cookieCount,
+        );
+        // v0.1.69 (voice 4015): cookie repair returning ok=false after
+        // a fresh sign-in is the v0.1.62 split-auth signature in the
+        // making — record so we can spot post-Sparkle-update users who
+        // still need a manual cookie repair.
         appendErrorLog({
           subsystem: 'main',
-          phase: 'main.post-auth-cookie-threw',
-          errorMessage: errorToString(cookieErr),
+          phase: 'main.post-auth-cookie-not-ok',
+          errorMessage: `cookie repair after auth ok=false reason=${cookieState.reason}`,
+          context: {
+            reason: cookieState.reason,
+            cookieCount: cookieState.cookieCount,
+            hasXsrf: cookieState.hasXsrf,
+          },
         });
       }
-      return readStartupAuthStatus({ startupAuthDone, oauth }); // The user may sign out while the separate website login stays open; never return the old signed-in snapshot.
-    } catch (e: any) {
-      const status: AuthStatus = { authenticated: false };
-      mainWindow?.webContents.send(IPC.AUTH_STATUS, status);
-      throw e;
+    } catch (cookieErr) {
+      console.error('[main] ensureRestreamChatCookies threw', cookieErr);
+      // v0.1.69 (voice 4015): a thrown cookie-repair is rarer than a
+      // non-ok one but worth flagging — the user is "signed in" per
+      // OAuth but no send will work until they restart.
+      appendErrorLog({
+        subsystem: 'main',
+        phase: 'main.post-auth-cookie-threw',
+        errorMessage: errorToString(cookieErr),
+      });
     }
+    return readStartupAuthStatus({ startupAuthDone, oauth }); // The user may sign out while the separate website login stays open; never return the old signed-in snapshot.
   });
 
   ipcMain.handle(IPC.AUTH_STATUS, async () => {

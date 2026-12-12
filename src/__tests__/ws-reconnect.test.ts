@@ -127,7 +127,34 @@ describe('ChatClient reconnect', () => {
     client.stop();
   });
 
-  it.each(['stop', 'reconnect'] as const)('%s absorbs a late error from the deliberately closed handshake', (action) => {
+  it('keeps one socket and one set of timers across sign-in, recovery and retry', () => {
+    const client = new ChatClient();
+    client.setToken('first');
+    client.setAutoReconnectEnabled(true);
+    client.start();
+    WS.instances[0].emit('open');
+    const liveTimers = vi.getTimerCount();
+    for (let i = 0; i < 5; i++) {
+      const previous = WS.instances[i];
+      const close = vi.spyOn(previous, 'close');
+      if (i % 2 === 1) previous.emit('close', 1006, Buffer.from('offline'));
+      client.setToken('fresh');
+      client.start();
+      if (i % 2 === 0) expect(close).toHaveBeenCalledOnce();
+      const current = WS.instances[i + 1];
+      current.emit('open');
+      expect(current.url).toContain('accessToken=fresh');
+      previous.emit('close', 1006, Buffer.from('late'));
+      expect(client.getState().status).toBe('connected');
+      vi.advanceTimersByTime(2000);
+      expect(WS.instances).toHaveLength(i + 2);
+      expect(vi.getTimerCount()).toBe(liveTimers);
+    }
+    client.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['stop', 'reconnect', 'start'] as const)('%s absorbs a late error from the deliberately closed handshake', (action) => {
     const client = new ChatClient();
     client.setToken('abc');
     client.start();

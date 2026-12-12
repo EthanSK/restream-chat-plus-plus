@@ -581,12 +581,17 @@ export class OAuthCoordinator {
       .getUserAgent()
       .replace(/\s?(Electron|restream-chat-plus-plus)\/\S+/g, '');
 
-    void win.loadURL(authUrl.toString(), { userAgent: cleanUa }).catch((error: unknown) => {
-      appendErrorLog({ subsystem: 'oauth', phase: 'oauth.login-load-failed', errorMessage: errorToString(error) }); // Keep a failed navigation available for Reload or cancellation without an unhandled rejection.
-    });
-
     let code: string;
     try {
+      void win.loadURL(authUrl.toString(), { userAgent: cleanUa }).catch((error: unknown) => {
+        // A redirect can supersede the initial navigation. A real load failure left a blank sign-in page holding the callback port. Found and fixed by GPT-6.3 Astra.
+        if (win.isDestroyed() || this.authenticationWindow !== win) return;
+        const failure = typeof error === 'object' && error !== null ? error : {};
+        const reason = 'code' in failure && typeof failure.code === 'string' ? failure.code : undefined;
+        if (reason === 'ERR_ABORTED' || ('errno' in failure && failure.errno === -3)) return;
+        rejectCode?.(new Error('Restream login navigation failed'));
+        appendErrorLog({ subsystem: 'oauth', phase: 'oauth.login-load-failed', errorMessage: reason ?? 'Navigation failed' });
+      });
       code = await codePromise;
     } finally {
       this.stopListener();

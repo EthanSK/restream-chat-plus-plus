@@ -494,12 +494,8 @@ export class ChatClient extends EventEmitter {
   }
 
   start() {
-    this.stopped = false;
-    this.lastInboundFrameAt = 0;
-    this.hasEverConnectedThisSession = false;
-    this.postConnectRetryUsedThisSession = false;
-    this.resetSubscriptionRecoveryState();
-    this.connect();
+    // Automatic recovery can win the race with sign-in. Retire its socket and timers before starting the new session. Found and fixed by GPT-6.3 Astra.
+    this.reconnect();
   }
 
   stop() {

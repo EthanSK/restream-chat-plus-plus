@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Store } from '../main/store';
 
 const state = vi.hoisted((): {
-  windows: Array<{ close(): void; focus: ReturnType<typeof vi.fn> }>;
+  windows: Array<{ close(): void; isDestroyed(): boolean; focus: ReturnType<typeof vi.fn> }>;
+  loadError?: Error;
   servers: Array<{ close: ReturnType<typeof vi.fn>; emit: EventEmitter['emit'] }>;
   activeServer?: object;
 } => ({ windows: [], servers: [] }));
@@ -16,7 +17,7 @@ vi.mock('electron', async () => {
       private destroyed = false;
       focus = vi.fn();
       webContents = { id: state.windows.length + 1, getUserAgent: () => 'Test Electron/42' };
-      loadURL = vi.fn(async () => undefined);
+      loadURL = vi.fn(async () => { if (state.loadError) throw state.loadError; });
       constructor() { super(); state.windows.push(this); }
       isDestroyed() { return this.destroyed; }
       close() { if (!this.destroyed) { this.destroyed = true; this.emit('closed'); } }
@@ -44,6 +45,7 @@ vi.mock('node:http', async () => {
 });
 
 vi.mock('../main/credentials', () => ({ loadRestreamCreds: () => ({ clientId: 'test-client', clientSecret: 'test-secret' }) }));
+vi.mock('../main/structured-log', () => ({ appendErrorLog: vi.fn(), errorToString: String }));
 import { OAuthCoordinator } from '../main/oauth';
 
 /** Keep persistence visible so cancelling a login cannot silently clear an existing grant. */
@@ -57,9 +59,37 @@ afterEach(() => {
   state.windows.length = 0;
   state.servers.length = 0;
   state.activeServer = undefined;
+  state.loadError = undefined;
 });
 
 describe('OAuth sign-in lifecycle', () => {
+  it('releases the blank window and port after a network failure so another sign-in can start', async () => {
+    const { oauth, store } = coordinator();
+    state.loadError = Object.assign(new Error('ERR_TIMED_OUT'), { code: 'ERR_TIMED_OUT' });
+    const failed = Promise.allSettled([oauth.authenticate()]);
+    await vi.waitFor(() => expect(state.windows[0].isDestroyed()).toBe(true));
+    expect((await failed)[0].status).toBe('rejected');
+    expect(state.activeServer).toBeUndefined();
+    expect(state.servers[0].close).toHaveBeenCalledOnce();
+    expect(store.delete).not.toHaveBeenCalled();
+    state.loadError = undefined;
+    const retry = Promise.allSettled([oauth.authenticate()]);
+    expect(state.activeServer).toBe(state.servers[1]);
+    state.windows[1].close();
+    await retry;
+  });
+
+  it('keeps the callback available when a replacement navigation aborts the original load', async () => {
+    const { oauth } = coordinator();
+    state.loadError = Object.assign(new Error('ERR_ABORTED'), { code: 'ERR_ABORTED', errno: -3 });
+    const pending = Promise.allSettled([oauth.authenticate()]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(state.windows[0].isDestroyed()).toBe(false);
+    expect(state.activeServer).toBe(state.servers[0]);
+    state.windows[0].close();
+    await pending;
+  });
+
   it('shares overlapping login requests instead of binding the same callback port twice', async () => {
     const { oauth } = coordinator();
     const first = oauth.authenticate();
