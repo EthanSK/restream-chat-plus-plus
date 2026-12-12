@@ -1,4 +1,5 @@
 import { rcpp } from './api';
+import type { ChatTarget } from '../shared/types';
 
 /**
  * v0.1.43 — helpers shared between `ChatInputInline` (renderer-side) and
@@ -32,6 +33,6 @@ export function mintChatClientId(
   return rng();
 }
 
-export function dispatchEnqueueChatSend(text: string, clientId: string): void {
-  rcpp.enqueueChatSend({ clientId, text });
+export function dispatchEnqueueChatSend(text: string, clientId: string, target: ChatTarget): void {
+  rcpp.enqueueChatSend({ clientId, text, target });
 }

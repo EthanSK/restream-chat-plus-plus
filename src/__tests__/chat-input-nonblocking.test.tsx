@@ -177,3 +177,32 @@ describe('ChatInputInline non-blocking send (v0.1.43)', () => {
     expect(renderer.toJSON()).toBeNull();
   });
 });
+
+it('restores independent drafts across channel and reply changes and blocks Enter when offline', () => {
+  const onSend = vi.fn();
+  let renderer!: TestRenderer.ReactTestRenderer;
+  const input = (draftKey: string, connected = true) => (
+    <ChatInputInline authenticated connected={connected} onSend={onSend} draftKey={draftKey}
+      target={draftKey === 'reply' ? {
+        kind: 'restream', platform: 'youtube', channelId: 'a', replyTo: { username: '@Grace', messageId: 'one' },
+      } : undefined} />
+  );
+  act(() => { renderer = TestRenderer.create(input('twitch')); });
+  typeInto(renderer, 'draft');
+  act(() => renderer.update(input('reply')));
+  expect(findTextarea(renderer).props.value).toBe('@Grace ');
+  pressEnter(renderer);
+  expect(onSend).not.toHaveBeenCalled();
+  typeInto(renderer, '@Grace hello');
+  act(() => renderer.update(input('twitch', false)));
+  expect(findTextarea(renderer).props.value).toBe('draft');
+  pressEnter(renderer);
+  expect(onSend).not.toHaveBeenCalled();
+  act(() => renderer.update(input('reply')));
+  expect(findTextarea(renderer).props.value).toBe('@Grace hello');
+  pressEnter(renderer);
+  expect(onSend).toHaveBeenCalledWith('@Grace hello');
+  act(() => renderer.update(input('twitch')));
+  expect(findTextarea(renderer).props.value).toBe('draft');
+  act(() => renderer.unmount());
+});

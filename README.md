@@ -39,6 +39,14 @@ Self-hosted? You'll need a Restream developer app:
 3. Grant scopes: `profile.read channels.read stream.read chat.read channels.write stream.write`
 4. Copy the client ID + secret into Keychain or `.env.local` (see `.env.example`).
 
+## Reply to a chat message
+
+Click **Reply** next to a message to send to its original channel. Direct Twitch and Kick replies include the original message ID. Restream replies start with an editable @name. These are public chat messages. If the channel disconnects, retries stay on that channel. Older messages without a known channel have Reply disabled.
+
+Choose a platform above the feed to read that chat and keep a separate draft. If more than one channel is available, choose one under **Send to**. Drafts last while the window is open. Switching views leaves speech and notification settings alone.
+
+For an announcement, choose **All**, then **Broadcast to all channels** under **Send to**. After you send, choose a destination again.
+
 ## Optional direct Twitch and Kick chat
 
 The Chat sources row lets users connect either provider independently. Direct

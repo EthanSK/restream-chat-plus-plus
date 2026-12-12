@@ -15,6 +15,7 @@ function message(index: number): ChatMessage {
     username: 'viewer',
     text: `Message ${index}`,
     ts: 1_000 - index, // Provider clocks may disagree with receive order.
+    target: index === 976 ? { kind: 'direct', platform: 'twitch', channelId: '123' } : undefined,
     raw: { providerPayload: 'private' },
   };
 }
@@ -36,6 +37,8 @@ it('restores a bounded feed across app restarts and pages backward in arrival or
     expect(first.messages.at(-1)).toMatchObject({ id: '1025' });
     expect(new Set(first.messages.map((row) => row.source))).toEqual(new Set(sources));
     expect(first.messages[0]).not.toHaveProperty('raw');
+    expect(first.messages[0].target).toEqual(message(976).target);
+    expect(first.messages[1].target).toBeUndefined();
 
     const newSequence = history.add(message(1026));
     expect(newSequence).toBeDefined();

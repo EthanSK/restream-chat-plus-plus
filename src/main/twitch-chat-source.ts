@@ -4,6 +4,7 @@ import { shell } from 'electron';
 import WebSocket from 'ws';
 import type {
   ChatMessage,
+  DirectTarget,
   DirectChatConnection,
   DirectChatSendResult,
 } from '../shared/types';
@@ -112,7 +113,7 @@ export class TwitchChatSource extends EventEmitter {
   }
 
   getState(): DirectChatConnection {
-    return { ...this.state };
+    return { ...this.state, accountId: this.userId };
   }
 
   /**
@@ -202,7 +203,7 @@ export class TwitchChatSource extends EventEmitter {
     this.socket = undefined;
   }
 
-  async send(text: string): Promise<DirectChatSendResult> {
+  async send(text: string, target?: DirectTarget): Promise<DirectChatSendResult> {
     const creds = loadTwitchCreds();
     const token = await this.ensureValidToken();
     if (token.kind !== 'ok') {
@@ -217,7 +218,11 @@ export class TwitchChatSource extends EventEmitter {
     if (!this.userId || this.state.status !== 'connected') {
       return { ok: false, error: 'Twitch chat is not connected.' };
     }
+    if (target && (target.platform !== 'twitch' || target.channelId !== this.userId)) {
+      return { ok: false, error: 'The original channel is no longer connected.' };
+    }
     return sendTwitchChatMessage({
+      parentId: target?.replyTo?.messageId,
       clientId: creds.clientId,
       accessToken: token.token.accessToken,
       userId: this.userId,
@@ -787,7 +792,11 @@ export function normalizeTwitchNotification(
   ) {
     return undefined;
   }
+  const broadcaster = event.broadcaster_user_id;
+  const verified = localUserId && (typeof broadcaster === 'string' || typeof broadcaster === 'number') &&
+    String(broadcaster) === String(localUserId);
   return {
+    target: verified ? { kind: 'direct', platform: 'twitch', channelId: String(localUserId) } : undefined,
     id: event.message_id,
     platform: 'twitch',
     username: event.chatter_user_name,
@@ -802,6 +811,7 @@ export function normalizeTwitchNotification(
 }
 
 export async function sendTwitchChatMessage({
+  parentId,
   clientId,
   accessToken,
   userId,
@@ -812,6 +822,7 @@ export async function sendTwitchChatMessage({
   accessToken: string;
   userId: string;
   text: string;
+  parentId?: string;
   fetchImpl?: typeof fetch;
 }): Promise<DirectChatSendResult> {
   try {
@@ -826,6 +837,7 @@ export async function sendTwitchChatMessage({
         broadcaster_id: userId,
         sender_id: userId,
         message: text,
+        reply_parent_message_id: parentId,
       }),
     });
     const payload = record(await response.json().catch(() => ({})));

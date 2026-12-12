@@ -3,13 +3,16 @@ import type {
   ChatSendDestination,
   ChatSendDestinationResult,
   DirectChatConnection,
+  DirectTarget,
   DirectChatProvider,
   DirectChatSendResult,
   SendTextResult,
 } from '../shared/types';
+import { channelKey, connectedChannels, isChatTarget } from '../shared/chat-target';
 import type { QueuedSend } from './chat-send-queue';
 
 interface FrozenSend {
+  item: QueuedSend;
   targets: ChatSendDestination[];
   successes: Map<ChatSendDestination, ChatSendDestinationResult>;
 }
@@ -31,6 +34,7 @@ export function createChatSendFanout({
   sendDirect: (
     provider: DirectChatProvider,
     text: string,
+    target?: DirectTarget,
   ) => Promise<DirectChatSendResult>;
 }): ChatSendFanout {
   const sends = new Map<string, FrozenSend>();
@@ -39,14 +43,14 @@ export function createChatSendFanout({
 
   return {
     async send(item): Promise<SendTextResult> {
+      if (!isChatTarget(item.target)) return { ok: false, reason: 'error', error: 'Choose a channel.' };
       const previousSuccess = completed.get(item.clientId);
       if (previousSuccess) return { ok: true, destinations: previousSuccess };
       let frozen = sends.get(item.clientId);
       if (!frozen) {
-        const targets = intendedTargets(
-          getRestreamConnections(),
-          getDirectConnections(),
-        );
+        const targets: ChatSendDestination[] = item.target.kind === 'broadcast'
+          ? intendedTargets(getRestreamConnections(), getDirectConnections())
+          : [item.target.kind === 'restream' ? 'restream' : item.target.platform];
         if (targets.length === 0) {
           return { ok: false, reason: 'no-active-connections' };
         }
@@ -54,8 +58,22 @@ export function createChatSendFanout({
           const oldest = sends.keys().next().value;
           if (oldest !== undefined) sends.delete(oldest); // Failed messages retain progress for manual retry; cap that evidence so a long session cannot grow forever.
         }
-        frozen = { targets, successes: new Map() };
+        frozen = { item, targets, successes: new Map() };
         sends.set(item.clientId, frozen);
+      }
+
+      const { target } = frozen.item;
+      if (item.text !== frozen.item.text || JSON.stringify(target) !== JSON.stringify(item.target)) {
+        return { ok: false, reason: 'error', error: 'The message or channel changed. Send a new message.' };
+      }
+      if (target.kind !== 'broadcast' &&
+          !connectedChannels(getRestreamConnections(), getDirectConnections())
+            .some((channel) => channelKey(channel) === channelKey(target))) {
+        const error = 'The original channel is no longer connected.';
+        return {
+          ok: false, reason: 'destination-send-failed', error,
+          destinations: [{ destination: frozen.targets[0], ok: false, reason: 'no-active-connections', error }],
+        };
       }
 
       const results: ChatSendDestinationResult[] = [];
@@ -67,8 +85,8 @@ export function createChatSendFanout({
         }
         const result =
           destination === 'restream'
-            ? await sendRestream(item)
-            : await sendDirect(destination, item.text);
+            ? await sendRestream(frozen.item)
+            : await sendDirect(destination, item.text, target.kind === 'direct' ? target : undefined);
         const destinationResult: ChatSendDestinationResult = {
           destination,
           ok: result.ok,

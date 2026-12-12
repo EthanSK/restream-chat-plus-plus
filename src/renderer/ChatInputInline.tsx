@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 
+import type { ChatTarget } from '../shared/types';
+
 interface Props {
+  target?: ChatTarget;
+  draftKey?: string;
+  focusRequest?: number;
   authenticated: boolean;
   connected: boolean;
   /**
@@ -61,9 +66,24 @@ export function ChatInputInline({
   authenticated,
   connected,
   onSend,
+  target,
+  draftKey = 'default',
+  focusRequest,
 }: Props): React.ReactElement | null {
-  const [text, setText] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const mention = target?.kind === 'restream' && target.replyTo
+    ? `@${target.replyTo.username.replace(/^@/, '').replace(/\s+/g, ' ')} ` : '';
+  const text = drafts[draftKey] ?? mention;
+  const setText = (value: string) => setDrafts((prev) => ({ ...prev, [draftKey]: value }));
+  const hasMessage = text.trim().length > 0 && text.trim() !== mention.trim();
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const input = taRef.current;
+    if (!input || !focusRequest || !connected) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [focusRequest, connected]);
 
   // Auto-grow the textarea height as the user types (cap at 6 visible lines
   // ~= 144px). v0.1.34: bumped from 4 lines (96px) since the separate
@@ -170,7 +190,7 @@ export function ChatInputInline({
   // No await, no busy state. v0.1.43.
   const doSend = (): void => {
     const value = text.trim();
-    if (!value) return;
+    if (!connected || !hasMessage) return;
     try {
       onSend(value);
     } catch (err) {
@@ -180,7 +200,11 @@ export function ChatInputInline({
       // eslint-disable-next-line no-console
       console.error('[ChatInputInline] onSend threw', err);
     }
-    setText('');
+    setDrafts((prev) => {
+      const next = { ...prev };
+      delete next[draftKey];
+      return next;
+    });
     // Reset textarea height — the auto-grow effect runs on next render
     // but explicit reset here keeps the visible row count snapping back
     // to 1 immediately rather than waiting a tick.
@@ -191,7 +215,7 @@ export function ChatInputInline({
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Send on Enter; Shift+Enter means newline. Cmd/Ctrl+Enter also sends
     // (Slack/Discord muscle memory).
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
       e.preventDefault();
       doSend();
     }
@@ -199,11 +223,12 @@ export function ChatInputInline({
 
   const placeholder = connected
     ? 'Send a chat message — Enter to send, Shift+Enter for newline'
-    : 'Waiting for Restream connection…';
+    : target ? 'Waiting for this channel to reconnect…' : 'Choose a channel or click Reply';
 
   return (
     <div className="chat-input chat-input-inline">
       <textarea
+        key={draftKey}
         ref={taRef}
         className="chat-input-text"
         value={text}
@@ -218,11 +243,11 @@ export function ChatInputInline({
         type="button"
         className="btn primary chat-input-send"
         onClick={() => doSend()}
-        disabled={!connected || text.trim().length === 0}
+        disabled={!connected || !hasMessage}
         title="Send"
-        aria-label="Send"
+        aria-label={target?.kind === 'broadcast' ? 'Broadcast to all channels' : 'Send'}
       >
-        <svg
+        {target?.kind === 'broadcast' ? 'Broadcast' : <svg
           width="14"
           height="14"
           viewBox="0 0 24 24"
@@ -235,7 +260,7 @@ export function ChatInputInline({
         >
           <path d="M22 2L11 13" />
           <path d="M22 2L15 22L11 13L2 9L22 2Z" />
-        </svg>
+        </svg>}
       </button>
     </div>
   );

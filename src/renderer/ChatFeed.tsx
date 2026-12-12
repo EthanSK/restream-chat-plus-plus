@@ -1,6 +1,7 @@
 import React from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import { rcpp } from './api';
+import { channelLabel, isChatTarget } from '../shared/chat-target';
 import type { ChatHistoryStatus } from './useChatHistory';
 import {
   ChatMessage,
@@ -11,6 +12,7 @@ import {
 import { regexIgnoredBadgeLabel } from './message-filters';
 
 interface Props {
+  onReply?: (message: ChatMessage) => void;
   messages: ChatMessage[];
   firstItemIndex?: number;
   historyControls?: HistoryControls;
@@ -98,6 +100,7 @@ export function ChatFeed({
   onHideUser,
   isUserSilenced,
   getMessageFilterFlags,
+  onReply,
   onRetrySend,
 }: Props): React.ReactElement {
   if (!authenticated) {
@@ -143,6 +146,7 @@ export function ChatFeed({
             onHideUser={onHideUser}
             silenced={isUserSilenced?.(m.username)}
             filterFlags={getMessageFilterFlags?.(m)}
+            onReply={onReply}
             onRetrySend={onRetrySend}
           />
         )}
@@ -226,6 +230,7 @@ function EmptyFeedBody({
 
 export function MessageRow({
   message: m,
+  onReply,
   onSetUserSilenced,
   onHideUser,
   silenced = false,
@@ -233,6 +238,7 @@ export function MessageRow({
   onRetrySend,
 }: {
   message: ChatMessage;
+  onReply?: Props['onReply'];
   onSetUserSilenced?: Props['onSetUserSilenced'];
   onHideUser?: Props['onHideUser'];
   silenced?: boolean;
@@ -268,9 +274,11 @@ export function MessageRow({
   const color = isSelfCommon
     ? undefined
     : (m.color || PLATFORM_COLORS[m.platform]);
-  const platformLabel = isSelfCommon
-    ? 'via Restream'
-    : PLATFORM_LABELS[m.platform];
+  const target = isChatTarget(m.target) ? m.target : undefined;
+  const channel = target && target.kind !== 'broadcast' ? target : undefined;
+  const platformLabel = target?.kind === 'broadcast' ? 'Broadcast'
+    : channel && m.self ? channelLabel(channel)
+    : isSelfCommon ? 'via Restream' : PLATFORM_LABELS[m.platform];
   // Compute badge state from current filters so Unsilence clears existing rows too. Found and fixed by GPT-6.2 Sol.
   const ignoredLabel = regexIgnoredBadgeLabel(filterFlags ?? m);
   // v0.1.43 — optimistic-send status indicators (only set on
@@ -316,12 +324,13 @@ export function MessageRow({
             {m.username}
           </span>
           <span className="platform-label">{platformLabel}</span>
+          {m.self && channel?.kind === 'direct' && channel.replyTo &&
+            <span className="reply-author">to @{channel.replyTo.username.replace(/^@/, '')}</span>}
           {m.self && <span className="self-badge">self</span>}
           <span className="timestamp">{formatTs(m.ts)}</span>
           {isSending && (
             <span
               className="send-status-hint sending"
-              title="Sending to Restream…"
               aria-label="Sending"
             >
               sending…
@@ -336,11 +345,18 @@ export function MessageRow({
           {isRetrying && (
             <span
               className="send-status-hint retrying"
-              title={`Retrying send to Restream…${retryLabel}`}
               aria-label={`Retrying${retryLabel}`}
             >
               {`sending…${retryLabel}`}
             </span>
+          )}
+          {isNamedViewer && onReply && (
+            <button type="button" className="reply-btn"
+              disabled={!channel || channel.platform !== m.platform || !m.id}
+              aria-label={channel ? `Reply to ${m.username} on ${channelLabel(channel)}` : 'Reply unavailable'}
+              onClick={() => onReply(m)}>
+              Reply
+            </button>
           )}
           {isNamedViewer && onSetUserSilenced && (
             <button

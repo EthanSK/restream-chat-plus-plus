@@ -41,10 +41,10 @@ export class ChatHistory {
 
   add(chatMessage: ChatMessage): number | undefined {
     if (chatMessage.pendingSend !== undefined) return undefined;
-    const { id, platform, username, text, ts, color, source, self } = chatMessage;
+    const { id, platform, username, text, ts, color, source, self, target } = chatMessage;
     // Persist only what the feed needs. Raw provider payloads and transient
     // delivery state don't belong in scrollback.
-    const message = JSON.stringify({ id, platform, username, text, ts, color, source, self });
+    const message = JSON.stringify({ id, platform, username, text, ts, color, source, self, target });
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const result = this.insert.run(id, message);

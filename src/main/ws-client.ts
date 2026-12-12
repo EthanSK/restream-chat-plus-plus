@@ -9,6 +9,7 @@ import type {
   ConnectionState,
   Platform,
 } from '../shared/types';
+import { restreamChannel } from '../shared/chat-target';
 import type { ChatContext } from './chat-send';
 import {
   normalizeRestreamEventDetailed,
@@ -772,6 +773,16 @@ export class ChatClient extends EventEmitter {
             messageId: result.message.id,
           });
         } else {
+          const frame = parsed as { action?: string; payload?: { connectionIdentifier?: string; eventTypeId?: number } };
+          const id = frame.payload?.connectionIdentifier;
+          const channel = id && this.connections.get(id);
+          const type = frame.payload?.eventTypeId;
+          // Facebook personal comments (11/12) cannot receive a Restream reply.
+          if (frame.action === 'event' && channel && channel.platform !== 'unknown' && !result.message.self &&
+              (channel.platform !== 'facebook' || type === 13 || type === 14)) {
+            result.message.platform = channel.platform;
+            result.message.target = restreamChannel(channel);
+          }
           this.emit('message', result.message);
         }
       } else if (result.drop) {

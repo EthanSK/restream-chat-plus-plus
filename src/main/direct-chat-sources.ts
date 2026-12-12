@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type {
   ChatMessage,
+  DirectTarget,
   DirectChatSendResult,
   DirectChatConnection,
   DirectChatProvider,
@@ -18,7 +19,7 @@ interface DirectChatSource {
   reconnect(): Promise<void>;
   disconnect(): Promise<void>;
   stop(): void;
-  send(text: string): Promise<DirectChatSendResult>;
+  send(text: string, target?: DirectTarget): Promise<DirectChatSendResult>;
   on(event: 'state', listener: (state: DirectChatConnection) => void): this;
   on(event: 'message', listener: (message: ChatMessage) => void): this;
 }
@@ -62,6 +63,10 @@ export class DirectChatSources extends EventEmitter {
           messageId: message.id,
           self: false,
         });
+        const connection = source.getState();
+        if (message.target?.kind === 'direct' && message.target.channelId === connection.accountId) {
+          message.target.name = connection.accountName;
+        }
         this.emit('message', message);
       });
     }
@@ -104,12 +109,13 @@ export class DirectChatSources extends EventEmitter {
   async send(
     provider: DirectChatProvider,
     text: string,
+    target?: DirectTarget,
   ): Promise<DirectChatSendResult> {
     const pending = this.pendingOwnMessages.get(provider) ?? [];
     pending.push({ text, dateCreated: Date.now() });
     this.pendingOwnMessages.set(provider, pending);
     try {
-      const result = await this.sources[provider].send(text);
+      const result = await this.sources[provider].send(text, target);
       if (!result.ok) this.removePendingOwnMessage(provider, text);
       return result;
     } catch (error) {

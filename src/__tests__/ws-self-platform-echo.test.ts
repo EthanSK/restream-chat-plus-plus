@@ -150,7 +150,10 @@ describe('ChatClient delayed platform self-echo suppression', () => {
     }));
 
     expect(received).toHaveBeenCalledOnce();
-    expect(received).toHaveBeenCalledWith(expect.objectContaining({ id: 'viewer-1' }));
+    expect(received).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'viewer-1',
+      target: { kind: 'restream', platform: 'x', channelId: connectionIdentifier, name: 'REEEthan' },
+    }));
     client.stop();
   });
 

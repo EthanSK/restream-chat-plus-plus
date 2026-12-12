@@ -26,6 +26,8 @@ import {
   shouldRenderBootOverlay,
 } from './auth-bootstate';
 import { ChatSourcesBar } from './ChatSourcesBar';
+import { connectedChannels } from '../shared/chat-target';
+import { ChatViews, ChatRecipient, useChatViews } from './ChatViews';
 import { ChatFeed } from './ChatFeed';
 import { ChatInputInline } from './ChatInputInline';
 import {
@@ -118,6 +120,12 @@ export function App(): React.ReactElement {
   const [conn, setConn] = useState<ConnectionState>({ status: 'idle', attempt: 0 });
   const [connections, setConnections] = useState<ChatConnection[]>([]);
   const [directConnections, setDirectConnections] = useState<DirectChatConnection[]>([]);
+  const restreamReady = auth.authenticated && conn.status === 'connected';
+  const activeRestream = restreamReady ? connections : [];
+  const channels = connectedChannels(activeRestream, directConnections);
+  const hasDirect = directConnections.some((c) => c.status === 'connected');
+  const views = useChatViews(channels, hasDirect || activeRestream.some((c) => c.status === 'connected'));
+  const showComposer = auth.authenticated || hasDirect || !!views.target;
   // v0.1.94 — latest live-viewer snapshot (null until the first push/pull
   // lands; the ViewerCount chip renders nothing for null OR not-live).
   const [viewerStats, setViewerStats] = useState<ViewerStatsSnapshot | null>(
@@ -625,6 +633,7 @@ export function App(): React.ReactElement {
       clearAllOptimisticSendTimeouts('clear-chat');
       setMessages((prev) => clearChatMessages(prev));
       resetHistory();
+      views.reset();
     });
     // Live update-check broadcasts — fires when the GH poller completes a
     // check (hourly + once at startup), on every explicit "Check Now",
@@ -713,10 +722,13 @@ export function App(): React.ReactElement {
   // eventual WS echo arrives with that same id and the `onChatMessage`
   // listener above replaces the placeholder in place.
   const handleInlineSend = (text: string): void => {
+    const { target, connected } = views;
+    if (!target || !connected) return;
     const clientId = mintChatClientId();
     const optimistic: ChatMessage = {
       id: clientId,
-      platform: 'unknown',
+      platform: target.kind === 'broadcast' ? 'unknown' : target.platform,
+      target,
       username: 'You',
       text,
       ts: Date.now(),
@@ -728,7 +740,8 @@ export function App(): React.ReactElement {
     // process never acknowledges this enqueue, this callback is the UX
     // backstop that flips it to a warning after 30s. An acknowledged queue owns its result.
     scheduleOptimisticSendTimeout(clientId);
-    dispatchEnqueueChatSend(text, clientId);
+    dispatchEnqueueChatSend(text, clientId, target);
+    views.afterSend();
   };
 
   // v0.1.90 (voice 4512) — MANUAL "tap to retry" on a terminally-failed send.
@@ -744,7 +757,7 @@ export function App(): React.ReactElement {
     // Only retry our own failed placeholders. Guard against a stale/incoming
     // row sneaking in (defence-in-depth; the UI only wires this on failed self
     // placeholders).
-    if (message.pendingSend !== 'failed' || message.self !== true) return;
+    if (message.pendingSend !== 'failed' || message.self !== true || !message.target) return;
     const text = message.text;
     if (typeof text !== 'string' || text.trim().length === 0) return;
     const clientId = message.id;
@@ -766,7 +779,7 @@ export function App(): React.ReactElement {
     // defensively clears any prior timer for this id first).
     scheduleOptimisticSendTimeout(clientId);
     // Re-enqueue — runs the full bounded retry loop again in main.
-    dispatchEnqueueChatSend(text, clientId);
+    dispatchEnqueueChatSend(text, clientId, message.target);
   };
 
   // TTS + NOTIFICATION DISPATCH LIVE ENTIRELY IN THE MAIN PROCESS.
@@ -799,7 +812,8 @@ export function App(): React.ReactElement {
   // above), so the per-row check is O(1).
   const { visibleMessages, visibleHistoryCount } = useMemo(() => {
     const isVisible = (message: ChatMessage) =>
-      settings.filter.platforms[message.platform] !== false &&
+      (views.view === 'all' || views.view === message.platform) &&
+      ((message.self && message.target) || settings.filter.platforms[message.platform] !== false) &&
       !isHiddenUser(message.username, hiddenUsersSet);
     const visibleLive = messages.filter(isVisible);
     if (history.messages.length === 0 || messages.length >= MAX_CHAT_MESSAGES) {
@@ -814,7 +828,12 @@ export function App(): React.ReactElement {
       visibleMessages: [...visibleHistory, ...visibleLive],
       visibleHistoryCount: visibleHistory.length,
     };
-  }, [messages, history.messages, settings.filter.platforms, hiddenUsersSet]);
+  }, [messages, history.messages, settings.filter.platforms, hiddenUsersSet, views.view]);
+  const platforms = Array.from(new Set([
+    ...channels.map((c) => c.platform),
+    ...messages.map((m) => m.platform),
+    ...history.messages.map((m) => m.platform),
+  ])).filter((platform) => platform !== 'unknown');
 
   const isUserSilenced = (username: string): boolean =>
     hasExactSilenceRule(settings.filters.tts.ignoreUsernameRegex, username) ||
@@ -959,6 +978,7 @@ export function App(): React.ReactElement {
     clearAllOptimisticSendTimeouts('sign-out');
     setMessages([]);
     resetHistory();
+    views.reset();
   };
 
   const onReconnect = async () => {
@@ -1280,7 +1300,10 @@ export function App(): React.ReactElement {
           setDirectConnections(next);
         }}
       />
+      {showComposer && <ChatViews views={views} platforms={platforms} />}
       <ChatFeed
+        key={views.view}
+        onReply={views.reply}
         messages={visibleMessages}
         firstItemIndex={MAX_CHAT_MESSAGES + 1 - visibleHistoryCount}
         historyControls={{
@@ -1310,9 +1333,13 @@ export function App(): React.ReactElement {
         // ChatFeed relays the click on the ⚠ affordance; App re-runs the loop.
         onRetrySend={handleRetrySend}
       />
+      {showComposer && <ChatRecipient views={views} />}
       <ChatInputInline
-        authenticated={auth.authenticated}
-        connected={conn.status === 'connected'}
+        authenticated={showComposer}
+        connected={views.connected}
+        draftKey={views.draftKey}
+        focusRequest={views.focusRequest}
+        target={views.target}
         onSend={handleInlineSend}
       />
       {drawerOpen && (

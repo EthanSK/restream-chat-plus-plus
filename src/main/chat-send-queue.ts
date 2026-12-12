@@ -1,4 +1,4 @@
-import type { ChatSendStatus, SendTextResult } from '../shared/types';
+import type { ChatSendEnqueuePayload, ChatSendStatus, SendTextResult } from '../shared/types';
 import type { ChatSendLogRecord } from './chat-send';
 // v0.1.69 (voice 4015) — structured error log for queue-internal failures
 // (runSend.threw catches an exception from `sendChatText`, pending/sent
@@ -26,10 +26,7 @@ import { appendErrorLog, errorToString } from './structured-log';
  * sender that flips between ok / failure / throws.
  */
 
-export interface QueuedSend {
-  clientId: string;
-  text: string;
-}
+export type QueuedSend = ChatSendEnqueuePayload;
 
 export interface ChatSendQueueOptions {
   /**

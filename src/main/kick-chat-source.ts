@@ -6,6 +6,7 @@ import { shell } from 'electron';
 import WebSocket from 'ws';
 import type {
   ChatMessage,
+  DirectTarget,
   DirectChatConnection,
   DirectChatSendResult,
 } from '../shared/types';
@@ -75,7 +76,7 @@ export class KickChatSource extends EventEmitter {
   }
 
   getState(): DirectChatConnection {
-    return { ...this.state };
+    return { ...this.state, accountId: this.identity?.userId.toString() };
   }
 
   /**
@@ -150,13 +151,17 @@ export class KickChatSource extends EventEmitter {
     this.stopRuntime();
   }
 
-  async send(text: string): Promise<DirectChatSendResult> {
+  async send(text: string, target?: DirectTarget): Promise<DirectChatSendResult> {
     const creds = loadKickCreds();
     const token = creds ? await this.ensureValidToken(creds) : undefined;
     if (!token || !this.identity || this.state.status !== 'connected') {
       return { ok: false, error: 'Kick chat is not connected.' };
     }
+    if (target && (target.platform !== 'kick' || target.channelId !== this.identity?.userId.toString())) {
+      return { ok: false, error: 'The original channel is no longer connected.' };
+    }
     return sendKickChatMessage({
+      parentId: target?.replyTo?.messageId,
       accessToken: token.accessToken,
       broadcasterUserId: this.identity.userId,
       text,
@@ -594,7 +599,11 @@ export function normalizeKickRelayMessage(
   ) {
     return undefined;
   }
+  const broadcaster = record(event.broadcaster).user_id;
+  const verified = localUserId && (typeof broadcaster === 'string' || typeof broadcaster === 'number') &&
+    String(broadcaster) === String(localUserId);
   return {
+    target: verified ? { kind: 'direct', platform: 'kick', channelId: String(localUserId) } : undefined,
     id: event.message_id,
     platform: 'kick',
     username: sender.username,
@@ -608,6 +617,7 @@ export function normalizeKickRelayMessage(
 }
 
 export async function sendKickChatMessage({
+  parentId,
   accessToken,
   broadcasterUserId,
   text,
@@ -616,6 +626,7 @@ export async function sendKickChatMessage({
   accessToken: string;
   broadcasterUserId: number;
   text: string;
+  parentId?: string;
   fetchImpl?: typeof fetch;
 }): Promise<DirectChatSendResult> {
   try {
@@ -628,6 +639,7 @@ export async function sendKickChatMessage({
       body: JSON.stringify({
         broadcaster_user_id: broadcasterUserId,
         content: text,
+        reply_to_message_id: parentId,
         type: 'user',
       }),
     });

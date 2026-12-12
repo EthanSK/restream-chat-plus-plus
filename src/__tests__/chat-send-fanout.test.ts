@@ -56,7 +56,7 @@ describe('createChatSendFanout', () => {
       getDirectConnections: () => [direct('twitch'), direct('kick')],
       sendRestream, sendDirect,
     });
-    const item = { clientId: 'same-message', text: 'hello' };
+    const item = { target: { kind: 'broadcast' as const }, clientId: 'same-message', text: 'hello' };
     expect(await fanout.send(item)).toMatchObject({ ok: true });
     expect(await fanout.send(item)).toMatchObject({ ok: true });
     expect(sendRestream).toHaveBeenCalledOnce();
@@ -69,10 +69,10 @@ describe('createChatSendFanout', () => {
   it('bounds retained completion evidence to the existing 500-message cache', async () => {
     const sendRestream = vi.fn(async () => ({ ok: true }));
     const fanout = createChatSendFanout({ getRestreamConnections: () => [restream('youtube')], getDirectConnections: () => [], sendRestream, sendDirect: async () => ({ ok: true }) });
-    for (let index = 0; index < 501; index++) await fanout.send({ clientId: `message-${index}`, text: 'hello' });
-    await fanout.send({ clientId: 'message-500', text: 'hello' });
+    for (let index = 0; index < 501; index++) await fanout.send({ target: { kind: 'broadcast' as const }, clientId: `message-${index}`, text: 'hello' });
+    await fanout.send({ target: { kind: 'broadcast' as const }, clientId: 'message-500', text: 'hello' });
     expect(sendRestream).toHaveBeenCalledTimes(501);
-    await fanout.send({ clientId: 'message-0', text: 'hello' });
+    await fanout.send({ target: { kind: 'broadcast' as const }, clientId: 'message-0', text: 'hello' });
     expect(sendRestream).toHaveBeenCalledTimes(502);
   });
 
@@ -80,9 +80,9 @@ describe('createChatSendFanout', () => {
     const sendRestream = vi.fn(async () => ({ ok: true }));
     const sendDirect = vi.fn(async (): Promise<DirectChatSendResult> => ({ ok: true })).mockResolvedValueOnce({ ok: false, error: 'temporary failure' });
     const fanout = createChatSendFanout({ getRestreamConnections: () => [restream('youtube')], getDirectConnections: () => [direct('kick')], sendRestream, sendDirect });
-    const partial = { clientId: 'partial-delivery', text: 'hello' };
+    const partial = { target: { kind: 'broadcast' as const }, clientId: 'partial-delivery', text: 'hello' };
     expect(await fanout.send(partial)).toMatchObject({ ok: false });
-    for (let index = 0; index < 501; index++) await fanout.send({ clientId: `completed-${index}`, text: 'hello' });
+    for (let index = 0; index < 501; index++) await fanout.send({ target: { kind: 'broadcast' as const }, clientId: `completed-${index}`, text: 'hello' });
     expect(await fanout.send(partial)).toMatchObject({ ok: true });
     expect(sendRestream).toHaveBeenCalledTimes(502);
   });
@@ -91,7 +91,7 @@ describe('createChatSendFanout', () => {
       sendRestream: async () => ({ ok: true }),
       sendDirect: async () => ({ ok: false, errorCode: 'automod_held', error: 'Held for review (automod_held)' }),
     });
-    const result = await fanout.send({ clientId: 'held-message', text: 'hello' });
+    const result = await fanout.send({ target: { kind: 'broadcast' as const }, clientId: 'held-message', text: 'hello' });
     expect(result.destinations?.[0].errorCode).toBe('automod_held');
     expect(result.error).toContain('automod_held');
   });
@@ -105,7 +105,7 @@ describe('createChatSendFanout', () => {
       getDirectConnections: () => [direct('twitch'), direct('kick')],
       sendRestream, sendDirect,
     });
-    const item = { clientId: 'missing-login', text: 'hello' };
+    const item = { target: { kind: 'broadcast' as const }, clientId: 'missing-login', text: 'hello' };
     const result = await fanout.send(item);
     expect(result.destinations?.[0]).toMatchObject({ reason: 'no-session-cookies' });
     expect(result.error).toContain('Sent to Twitch, Kick.');
@@ -132,7 +132,7 @@ describe('createChatSendFanout', () => {
       sendDirect: (provider, text) =>
         provider === 'twitch' ? twitch(text) : kick(text),
     });
-    const item = { clientId: 'message-1', text: 'hello everyone' };
+    const item = { target: { kind: 'broadcast' as const }, clientId: 'message-1', text: 'hello everyone' };
 
     const first = await fanout.send(item);
     expect(first).toMatchObject({
@@ -160,7 +160,7 @@ describe('createChatSendFanout', () => {
       }),
     });
 
-    expect(await fanout.send({ clientId: 'message-2', text: 'hello' })).toMatchObject({
+    expect(await fanout.send({ target: { kind: 'broadcast' as const }, clientId: 'message-2', text: 'hello' })).toMatchObject({
       ok: false,
       reason: 'provider-authorization-required',
       error: expect.stringContaining('Reconnect'),

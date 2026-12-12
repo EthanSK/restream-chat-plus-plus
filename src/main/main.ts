@@ -22,6 +22,7 @@ import {
 } from './chat-send';
 import { createChatSendQueue, type ChatSendQueue } from './chat-send-queue';
 import { createChatSendFanout } from './chat-send-fanout';
+import { isChatTarget } from '../shared/chat-target';
 import { resumeAuthWithCookieRepair } from './startup-auth-resume';
 import { readStartupAuthStatus } from './startup-auth-status';
 // v0.1.70 (sign-out diagnosis 2026-05-25) — transient-refresh-retry
@@ -2243,9 +2244,9 @@ app.on('ready', async () => {
     }
   };
   const sendFanout = createChatSendFanout({
-    getRestreamConnections: () => chat.getConnections(),
+    getRestreamConnections: () => chat.getState().status === 'connected' ? chat.getConnections() : [],
     getDirectConnections: () => directChat.getConnections(),
-    sendDirect: (provider, text) => directChat.send(provider, text),
+    sendDirect: (provider, text, target) => directChat.send(provider, text, target),
     sendRestream: async (item) => {
       // Per-send auth gate: chat.getConnections() / oauth state can drift
       // between enqueue and actual POST (sign-out, token expiry). Re-check
@@ -2271,7 +2272,8 @@ app.on('ready', async () => {
       }
       return sendChatText({
         text: item.text,
-        connections: chat.getConnections(),
+        target: item.target,
+        connections: chat.getState().status === 'connected' ? chat.getConnections() : [],
         context: chat.getChatContext(),
         fetchContext: fetchActiveChatContextFromApi,
         refreshContext: refreshChatContextForce,
@@ -2300,7 +2302,8 @@ app.on('ready', async () => {
           username: 'You',
           text: item.text,
           ts: Date.now(),
-          platform: 'unknown',
+          platform: item.target.kind === 'broadcast' ? 'unknown' : item.target.platform,
+          target: item.target,
           self: true,
         });
       }
@@ -2370,12 +2373,16 @@ app.on('ready', async () => {
       }
       const text = payload.text.trim();
       if (!text) return;
+      if (!isChatTarget(payload.target)) {
+        emitSendStatus({ clientId: payload.clientId, status: 'failed', reason: 'error', error: 'Choose a channel.' });
+        return;
+      }
       ownOutgoingClientIds.add(payload.clientId);
       if (ownOutgoingClientIds.size > 2_000) {
         const oldest = ownOutgoingClientIds.values().next().value;
         if (oldest !== undefined) ownOutgoingClientIds.delete(oldest);
       }
-      sendQueue.enqueue({ clientId: payload.clientId, text });
+      sendQueue.enqueue({ clientId: payload.clientId, text, target: payload.target });
     } catch (err) {
       console.error('[main] CHAT_SEND_ENQUEUE handler failed', err);
       // v0.1.69 (voice 4015): IPC handler crash — the enqueue never made

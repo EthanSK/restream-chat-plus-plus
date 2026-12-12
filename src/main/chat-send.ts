@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatConnection, SendTextResult } from '../shared/types';
+import type { ChatConnection, ChatTarget, SendTextResult } from '../shared/types';
 // v0.1.69 (voice 4015) — bridge cookie-read failures (previously
 // console.error only) into the shared app-errors.jsonl so the cookie
 // jar state is auditable from disk. Use lazy `require` for parity with
@@ -504,6 +504,7 @@ export interface ChatContext {
 
 export interface ChatSendOptions {
   text: string;
+  target?: ChatTarget;
   connections: ChatConnection[];
   /**
    * v0.1.34: the full chat context — exactly one of `showId`, `eventId`,
@@ -1058,7 +1059,13 @@ export async function sendChatText(opts: ChatSendOptions): Promise<SendTextResul
     return { ok: false, reason: 'error', error: 'empty text' };
   }
 
-  const ids = selectConnectionIdentifiers(opts.connections);
+  const target = opts.target;
+  const ids = !target || target.kind === 'broadcast'
+    ? selectConnectionIdentifiers(opts.connections)
+    : opts.connections.some((c) => target.kind === 'restream' && c.status === 'connected' &&
+        c.connectionIdentifier === target.channelId && c.platform === target.platform)
+      ? [target.channelId]
+      : [];
   if (ids.length === 0) {
     emitPreflight('no-active-connections', {
       coldStartAttempted: false,
@@ -1177,7 +1184,19 @@ export async function sendChatText(opts: ChatSendOptions): Promise<SendTextResul
   // transport failures, not Restream's downstream-fan-out drama".
   // The body excerpt is still captured in the per-attempt `phase:"send"`
   // log row so post-hoc forensics can reconstruct partial fan-outs.
-  if (firstRes.ok) return { ok: true };
+  const accepted = (body?: string): SendTextResult => {
+    if (target?.kind === 'restream' && body) {
+      try {
+        const result = JSON.parse(body);
+        // With a single destination, any reported failure means nobody received the reply.
+        if (Array.isArray(result?.failures) && result.failures.length > 0) {
+          return { ok: false, reason: 'send-failed', error: 'Restream could not deliver the message to this channel.' };
+        }
+      } catch { /* A successful response can have no JSON body. */ }
+    }
+    return { ok: true };
+  };
+  if (firstRes.ok) return accepted(first.bodyText);
 
   // v0.1.34: route-not-found 404s ("404 page not found" plain text) are
   // a deployment / version-skew failure — NOT a missing show. Surface
@@ -1226,7 +1245,7 @@ export async function sendChatText(opts: ChatSendOptions): Promise<SendTextResul
       };
     }
     const secondRes = second.res!;
-    if (secondRes.ok) return { ok: true };
+    if (secondRes.ok) return accepted(second.bodyText);
     // Route-not-found on the retry is also `send-failed`.
     if (secondRes.status === 404 && isRouteNotFound(second.bodyText)) {
       return {

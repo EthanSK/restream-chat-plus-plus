@@ -30,9 +30,9 @@ describe('chat-send-queue (v0.1.43)', () => {
       emitStatus: (s) => statuses.push(s),
       minSpacingMs: 0,
     });
-    queue.enqueue({ clientId: 'a', text: 'one' });
-    queue.enqueue({ clientId: 'b', text: 'two' });
-    queue.enqueue({ clientId: 'c', text: 'three' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'a', text: 'one' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'b', text: 'two' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'c', text: 'three' });
     await queue.whenIdle();
     expect(sentTexts).toEqual(['one', 'two', 'three']);
     // Each enqueue emits `pending`, then each completed send emits `sent`.
@@ -65,9 +65,9 @@ describe('chat-send-queue (v0.1.43)', () => {
       // Fire the first enqueue, then immediately fire 50 more BEFORE the
       // first POST resolves. The renderer must be able to do this without
       // any of them throwing.
-      queue.enqueue({ clientId: 'first', text: 'first' });
+      queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'first', text: 'first' });
       for (let i = 0; i < 50; i++) {
-        expect(() => queue.enqueue({ clientId: `spam-${i}`, text: `m${i}` })).not.toThrow();
+        expect(() => queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: `spam-${i}`, text: `m${i}` })).not.toThrow();
       }
       expect(queue.pending() + (queue.isRunning() ? 1 : 0)).toBe(51);
     });
@@ -92,9 +92,9 @@ describe('chat-send-queue (v0.1.43)', () => {
       // order) is preserved now that the default is 5-attempt retry.
       maxSendAttempts: 1,
     });
-    queue.enqueue({ clientId: 'first', text: 'one' });
-    queue.enqueue({ clientId: 'mid', text: 'fail-me' });
-    queue.enqueue({ clientId: 'last', text: 'three' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'first', text: 'one' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'mid', text: 'fail-me' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'last', text: 'three' });
     await queue.whenIdle();
     // All three sends ran in order — the failure didn't poison the queue.
     expect(calls).toEqual(['first', 'mid', 'last']);
@@ -124,9 +124,9 @@ describe('chat-send-queue (v0.1.43)', () => {
       // failed status without breaking the queue", not the retry ladder.
       maxSendAttempts: 1,
     });
-    queue.enqueue({ clientId: 'before', text: 'a' });
-    queue.enqueue({ clientId: 'throws', text: 'b' });
-    queue.enqueue({ clientId: 'after', text: 'c' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'before', text: 'a' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'throws', text: 'b' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'after', text: 'c' });
     await queue.whenIdle();
     const failed = statuses.find(
       (s) => s.clientId === 'throws' && s.status === 'failed',
@@ -152,9 +152,9 @@ describe('chat-send-queue (v0.1.43)', () => {
         sleeps.push(ms);
       },
     });
-    queue.enqueue({ clientId: 'a', text: 'one' });
-    queue.enqueue({ clientId: 'b', text: 'two' });
-    queue.enqueue({ clientId: 'c', text: 'three' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'a', text: 'one' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'b', text: 'two' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'c', text: 'three' });
     await queue.whenIdle();
     // First send has no preceding `lastSentAt` so wait=0 — gets skipped
     // because `wait > 0` is false. Sends 2 and 3 trigger a sleep call.
@@ -173,7 +173,7 @@ describe('chat-send-queue (v0.1.43)', () => {
       emitStatus: (s) => order.push(`emit:${s.status}`),
       minSpacingMs: 0,
     });
-    queue.enqueue({ clientId: 'a', text: 'one' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'a', text: 'one' });
     // pending is emitted synchronously by `enqueue`, BEFORE the drain
     // loop kicks. (Drain runs the runSend microtask after enqueue
     // returns, so `order[0]` is reliably `emit:pending`.)
@@ -196,8 +196,8 @@ describe('chat-send-queue (v0.1.43)', () => {
       },
       minSpacingMs: 0,
     });
-    queue.enqueue({ clientId: 'a', text: 'one' });
-    queue.enqueue({ clientId: 'b', text: 'two' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'a', text: 'one' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'b', text: 'two' });
     await queue.whenIdle();
     expect(sentTexts).toEqual(['one', 'two']);
     // pending + sent for each = 4 emits attempted.
@@ -211,9 +211,9 @@ describe('chat-send-queue (v0.1.43)', () => {
       emitStatus: () => undefined,
       minSpacingMs: 0,
     });
-    queue.enqueue({ clientId: 'aabbcc-uuid', text: 'hi' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'aabbcc-uuid', text: 'hi' });
     await queue.whenIdle();
     expect(runSend).toHaveBeenCalledTimes(1);
-    expect(runSend).toHaveBeenCalledWith({ clientId: 'aabbcc-uuid', text: 'hi' });
+    expect(runSend).toHaveBeenCalledWith({ target: { kind: 'broadcast' as const }, clientId: 'aabbcc-uuid', text: 'hi' });
   });
 });

@@ -71,7 +71,7 @@ describe('chat-send retry loop (v0.1.90)', () => {
         return { ok: true };
       },
     });
-    queue.enqueue({ clientId: 'x', text: 'hi' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'x', text: 'hi' });
     await queue.whenIdle();
 
     // Exactly 5 POST attempts.
@@ -104,7 +104,7 @@ describe('chat-send retry loop (v0.1.90)', () => {
       sleep: async () => undefined,
       reconnectBetweenRetries: async () => ({ ok: true }),
     });
-    queue.enqueue({ clientId: 'recover', text: 'eventually works' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'recover', text: 'eventually works' });
     await queue.whenIdle();
 
     expect(call).toBe(3);
@@ -128,7 +128,7 @@ describe('chat-send retry loop (v0.1.90)', () => {
       sleep: async () => undefined,
       reconnectBetweenRetries: async () => ({ ok: true }),
     });
-    queue.enqueue({ clientId: 'doomed', text: 'never lands' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'doomed', text: 'never lands' });
     await queue.whenIdle();
 
     const failed = statuses.filter((s) => s.status === 'failed');
@@ -161,7 +161,7 @@ describe('chat-send retry loop (v0.1.90)', () => {
         return { ok: true };
       },
     });
-    queue.enqueue({ clientId: 'hard', text: 'x'.repeat(99999) });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'hard', text: 'x'.repeat(99999) });
     await queue.whenIdle();
 
     expect(call).toBe(1); // tried once, did not retry
@@ -182,7 +182,7 @@ describe('chat-send retry loop (v0.1.90)', () => {
       sleep: async () => undefined,
       reconnectBetweenRetries: reconnect,
     });
-    queue.enqueue({ clientId: 'once', text: 'landed first try' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'once', text: 'landed first try' });
     await queue.whenIdle();
     // Exactly one POST, no reconnect, no retry — a success must not loop.
     expect(runSend).toHaveBeenCalledTimes(1);
@@ -205,7 +205,7 @@ describe('chat-send retry loop (v0.1.90)', () => {
       sleep: async () => undefined,
       reconnectBetweenRetries: async () => ({ ok: true }),
     });
-    queue.enqueue({ clientId: 'fixed-uuid', text: 'dedupe me' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'fixed-uuid', text: 'dedupe me' });
     await queue.whenIdle();
     // All 3 attempts used the identical clientReplyUuid → Restream dedupes.
     expect(seenIds).toEqual(['fixed-uuid', 'fixed-uuid', 'fixed-uuid']);
@@ -229,7 +229,7 @@ describe('chat-send retry loop (v0.1.90)', () => {
       reconnectBetweenRetries: async () => ({ ok: true }),
       logChatSend: (r) => rows.push(r),
     });
-    queue.enqueue({ clientId: 'traced', text: 'leave a trail' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'traced', text: 'leave a trail' });
     await queue.whenIdle();
 
     const retryRows = rows.filter(
@@ -268,7 +268,7 @@ describe('chat-send retry loop (v0.1.90)', () => {
         throw new Error('reconnect blew up');
       },
     });
-    queue.enqueue({ clientId: 'resilient', text: 'survive a bad reconnect' });
+    queue.enqueue({ target: { kind: 'broadcast' as const }, clientId: 'resilient', text: 'survive a bad reconnect' });
     await queue.whenIdle();
     // Despite the reconnect throwing after attempt 1, attempt 2 still ran and
     // succeeded — the loop must never strand the send on a reconnect failure.

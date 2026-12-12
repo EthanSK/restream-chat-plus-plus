@@ -83,7 +83,7 @@ describe('preflight bail logging + queue status (v0.1.63)', () => {
       maxSendAttempts: 1,
     });
 
-    queue.enqueue({ clientId: 'local-cookie-bail', text: 'hello from queue' });
+    queue.enqueue({ target: { kind: 'broadcast' }, clientId: 'local-cookie-bail', text: 'hello from queue' });
     await queue.whenIdle();
 
     const rows = fs

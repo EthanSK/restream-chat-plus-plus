@@ -42,6 +42,7 @@ export type DirectChatConnectionStatus =
 export interface DirectChatConnection {
   provider: DirectChatProvider;
   status: DirectChatConnectionStatus;
+  accountId?: string;
   accountName?: string;
   /** Official per-provider live state, independent of Restream's destination list. */
   isLive?: boolean;
@@ -50,6 +51,18 @@ export interface DirectChatConnection {
   detail?: string;
   lastError?: string;
 }
+
+/** Reply on each message keeps the original route, even if another account on the same platform connects. — GPT-6.3 Astra */
+export type ChatChannel = (
+  | { kind: 'restream'; platform: Platform; channelId: string }
+  | { kind: 'direct'; platform: DirectChatProvider; channelId: string }
+) & { name?: string };
+
+export type DirectTarget = Extract<ChatTarget, { kind: 'direct' }>;
+
+export type ChatTarget =
+  | { kind: 'broadcast' }
+  | (ChatChannel & { replyTo?: { username: string; messageId: string } });
 
 export interface ChatMessage {
   id: string;
@@ -60,6 +73,7 @@ export interface ChatMessage {
   color?: string;
   /** Identifies the transport so the main process can drop only cross-source duplicates. */
   source?: 'restream' | 'twitch-direct' | 'kick-direct';
+  target?: ChatTarget;
   /** Local receive order, used to page back from the oldest live row. */
   historySequence?: number;
   raw?: unknown;
@@ -1210,6 +1224,7 @@ export interface SendTextResult {
 export interface ChatSendEnqueuePayload {
   clientId: string;
   text: string;
+  target: ChatTarget;
 }
 
 /**

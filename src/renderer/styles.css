@@ -456,8 +456,68 @@ body {
 
 .toolbar .spacer { flex: 1; }
 
+.chat-views {
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 4px;
+  padding: 0 10px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
+}
+.chat-views button, .reply-btn, .chat-recipient button {
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.chat-views button { flex: none; padding: 7px 9px; color: var(--text-1); }
+.chat-views button[aria-pressed="true"] {
+  color: var(--text-0);
+  box-shadow: inset 0 -2px var(--accent);
+  font-weight: 600;
+}
+.chat-views button:hover, .reply-btn:hover:enabled, .chat-recipient button:hover {
+  color: var(--text-0);
+  background: var(--bg-2);
+}
+.reply-btn:disabled { color: var(--text-3); cursor: default; }
+.chat-recipient {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  border-top: 1px solid var(--border);
+  background: var(--bg-1);
+  padding: 7px 12px 0;
+  font-size: 12px;
+  color: var(--text-1);
+}
+.chat-recipient select {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-0);
+  font: inherit;
+  border-radius: 5px;
+}
+.chat-recipient button { flex: none; }
+.reply-context { flex: 1; overflow-wrap: anywhere; }
+.channel-offline { color: var(--warn); }
+.reply-author { font-size: 12px; color: var(--text-1); }
+.message-header { overflow-wrap: anywhere; }
+.chat-recipient + .chat-input { border-top: none; }
+
 .chat-sources-bar {
   position: relative;
+  flex: none;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -517,6 +577,13 @@ body {
 }
 @media (max-width: 600px) {
   .chat-sources-help { display: none; } /* Keep optional help text from forcing the channel controls outside the narrow app window. */
+}
+@media (max-width: 440px) {
+  .chat-sources-label, .channels-trigger .channels-label { display: none; }
+  .chat-sources-bar { gap: 4px; padding-inline: 8px; }
+  .source-chip { padding-inline: 5px; }
+  .message-row .message-header { gap: 4px; }
+  .message-header .silence-user-btn, .message-header .hide-user-btn { margin-left: 0; padding-inline: 3px; }
 }
 .chat-sources-popover {
   position: absolute;

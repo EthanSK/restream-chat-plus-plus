@@ -23,7 +23,10 @@ vi.mock('../renderer/api', async () => {
     authStatus: async () => ({ authenticated: true }),
     getSettings: async () => DEFAULT_SETTINGS,
     connectionState: async () => ({ status: 'connected' }),
-    getConnections: async () => [], getUpdateStatus: async () => null,
+    getConnections: async () => ['yt-1', 'yt-2'].map((connectionIdentifier) => ({
+      connectionIdentifier, platform: 'youtube', status: 'connected', channelName: 'Channel',
+    })),
+    getDirectChatConnections: async () => [{ provider: 'twitch', status: 'connected', accountId: '42' }], getUpdateStatus: async () => null,
     onAuthStatus: noopSubscription, onConnectionState: noopSubscription,
     onConnections: noopSubscription,
     onChatMessage: (callback: (message: ChatMessage) => void) => {
@@ -140,6 +143,7 @@ describe('queue-owned send status', () => {
   it('keeps acknowledged queued sends and automatic retries pending beyond 30 seconds', async () => {
     vi.useFakeTimers();
     await act(async () => { renderer = TestRenderer.create(<App />); });
+    chooseDestination('restream:youtube:yt-1');
     act(() => renderer.root.findByType(ChatInputInline).props.onSend('slow delivery'));
     const { clientId } = api.enqueueChatSend.mock.calls[0][0];
     act(() => api.onStatus?.({ clientId, status: 'pending' }));
@@ -157,6 +161,7 @@ describe('queue-owned send status', () => {
   it('retains the missing-acknowledgement guard and clears its warning on confirmed success', async () => {
     vi.useFakeTimers();
     await act(async () => { renderer = TestRenderer.create(<App />); });
+    chooseDestination('restream:youtube:yt-1');
     act(() => renderer.root.findByType(ChatInputInline).props.onSend('lost acknowledgement'));
     const { clientId } = api.enqueueChatSend.mock.calls[0][0];
     act(() => { vi.advanceTimersByTime(30_000); });
@@ -170,6 +175,7 @@ describe('queue-owned send status', () => {
   it('keeps genuine exhausted failures visible without clearing another message warning', async () => {
     vi.useFakeTimers();
     await act(async () => { renderer = TestRenderer.create(<App />); });
+    chooseDestination('restream:youtube:yt-1');
     act(() => renderer.root.findByType(ChatInputInline).props.onSend('failed destination'));
     const { clientId } = api.enqueueChatSend.mock.calls[0][0];
     act(() => api.onStatus?.({ clientId, status: 'pending' }));
@@ -202,4 +208,59 @@ describe('Sign in to send banner', () => {
     expect(api.authStart).not.toHaveBeenCalled();
     expect(api.enqueueChatSend).not.toHaveBeenCalled();
   });
+});
+
+
+function chooseDestination(value: string) {
+  act(() => renderer.root.findByProps({ id: 'chat-destination' }).props.onChange({ target: { value } }));
+}
+
+it('requires a selection, locks a reply through manual retry and makes broadcasting explicit', async () => {
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  const input = () => renderer.root.findByType(ChatInputInline).props;
+  const feed = () => renderer.root.findByType(ChatFeed).props;
+  const row: ChatMessage = { id: 'original', platform: 'youtube', username: 'Grace', text: 'hey', ts: 1 };
+  act(() => feed().onReply(row));
+  act(() => input().onSend('unaddressed'));
+  expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  const channel = { kind: 'restream', platform: 'youtube', channelId: 'yt-2' } as const;
+  act(() => feed().onReply({ ...row, target: channel }));
+  expect(renderer.root.findAllByProps({ id: 'chat-destination' })).toHaveLength(0);
+  act(() => input().onSend('@Grace hello'));
+  const queued = api.enqueueChatSend.mock.calls[0][0];
+  expect(queued.target).toEqual({ ...channel, replyTo: { messageId: row.id, username: row.username } });
+  expect(input().target).toEqual(channel);
+  act(() => api.onStatus?.({ clientId: queued.clientId, status: 'failed', reason: 'destination-send-failed' }));
+  chooseDestination('broadcast');
+  act(() => feed().onRetrySend(feed().messages[0]));
+  expect(api.enqueueChatSend.mock.calls[1][0]).toEqual(queued);
+  act(() => input().onSend('announcement'));
+  expect(api.enqueueChatSend.mock.calls[2][0].target).toEqual({ kind: 'broadcast' });
+  expect(input().target).toBeUndefined();
+});
+
+it('keeps the reply in its view, filters locally and never picks one of two same-platform channels', async () => {
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  const feed = () => renderer.root.findByType(ChatFeed).props;
+  const input = () => renderer.root.findByType(ChatInputInline).props;
+  const switchView = (label: string) => act(() => renderer.root
+    .findAllByType('button').find((button) => button.children.join('') === label)?.props.onClick());
+  const row: ChatMessage = { id: 'one', platform: 'twitch', username: 'Grace', text: 'hey', ts: 1,
+    target: { kind: 'direct', platform: 'twitch', channelId: '42' } };
+  act(() => api.onChat?.(row));
+  act(() => api.onChat?.({ ...row, id: 'two', platform: 'youtube', target: undefined }));
+  switchView('Twitch');
+  expect(feed().messages.map((m: ChatMessage) => m.id)).toEqual(['one']);
+  expect(input().target.channelId).toBe('42');
+  act(() => feed().onReply(row));
+  const replyDraft = input().draftKey;
+  switchView('YouTube');
+  expect(input().connected).toBe(false);
+  expect(input().target).toBeUndefined();
+  expect(feed().messages.map((m: ChatMessage) => m.id)).toEqual(['two']);
+  switchView('Twitch');
+  expect(input().draftKey).toBe(replyDraft);
+  expect(input().target.replyTo.messageId).toBe('one');
+  act(() => renderer.root.findByProps({ children: 'Cancel reply' }).props.onClick());
+  expect(input().target).toEqual(row.target);
 });
