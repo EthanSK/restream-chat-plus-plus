@@ -507,7 +507,41 @@ body {
   flex-wrap: wrap;
 }
 .destination-pills > span:first-child { color: var(--text-2); margin-right: 2px; }
-.destination-choice { display: inline-flex; align-items: stretch; }
+.destination-pills { position: relative; }
+.destination-choice {
+  display: inline-flex;
+  align-items: stretch;
+  anchor-scope: --destination;
+  anchor-name: --destination;
+  border-radius: 99px;
+}
+/* The greyed-out Send to buttons need a hover target even when disabled.
+   The wrapper owns hover and keyboard focus. Found and fixed by GPT-6.3 Astra. */
+.destination-choice button:disabled { pointer-events: none; }
+.destination-choice:has(.destination-reason) { cursor: help; }
+.destination-reason {
+  display: none;
+  position: absolute;
+  position-anchor: --destination;
+  bottom: calc(anchor(top) + 6px);
+  inset-inline: 0;
+  justify-self: anchor-center;
+  width: max-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  z-index: 10;
+  padding: 6px 9px;
+  border: 1px solid var(--text-3);
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--text-0);
+  box-shadow: 0 3px 10px #0006;
+}
+.destination-choice:hover .destination-reason,
+.destination-pills:not(:has(.destination-choice:hover)) .destination-choice:focus-visible .destination-reason {
+  display: block;
+}
 .destination-pills button, .destination-menu {
   font: inherit;
   color: var(--text-1);

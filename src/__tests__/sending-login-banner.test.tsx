@@ -2,7 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../renderer/App';
-import { DEFAULT_SETTINGS, type ChatHistoryPage, type ChatMessage, type ChatSendEnqueuePayload, type ChatSendStatus, type SilenceUserResult, type Settings, type DirectChatConnection } from '../shared/types';
+import { DEFAULT_SETTINGS, type ChatConnection, type ChatHistoryPage, type ChatMessage, type ChatSendEnqueuePayload, type ChatSendStatus, type SilenceUserResult, type Settings, type DirectChatConnection } from '../shared/types';
 import { setSilencedUser } from '../shared/message-filters';
 import { ChatFeed } from '../renderer/ChatFeed';
 import { ChatInputInline } from '../renderer/ChatInputInline';
@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   onChat: undefined as ((message: ChatMessage) => void) | undefined,
   setSettings: vi.fn(),
   pushSettings: undefined as ((settings: Settings) => void) | undefined,
+  pushConnections: undefined as ((connections: ChatConnection[]) => void) | undefined,
   pushDirect: undefined as ((connections: DirectChatConnection[]) => void) | undefined,
   onClear: undefined as (() => void) | undefined,
   loadOlderChatMessages: vi.fn<(before?: number) => Promise<ChatHistoryPage>>(),
@@ -32,7 +33,10 @@ vi.mock('../renderer/api', async () => {
     })),
     getDirectChatConnections: async () => [{ provider: 'twitch', status: 'connected', accountId: '42' }], getUpdateStatus: async () => null,
     onAuthStatus: noopSubscription, onConnectionState: noopSubscription,
-    onConnections: noopSubscription,
+    onConnections: (callback: (connections: ChatConnection[]) => void) => {
+      api.pushConnections = callback;
+      return noopSubscription();
+    },
     onChatMessage: (callback: (message: ChatMessage) => void) => {
       api.onChat = callback;
       return noopSubscription();
@@ -229,6 +233,30 @@ function chooseDestination(value: string) {
     act(() => renderer.root.findByProps({ 'aria-label': 'Choose YouTube channel' }).props.onChange({ target: { value } }));
   }
 }
+
+it('explains an unavailable destination on its wrapper and removes the hint when it reconnects', async () => {
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  const youtube: ChatConnection = {
+    connectionIdentifier: 'yt-1', connectionUuid: 'one', eventSourceId: 13, platform: 'youtube',
+    status: 'error', reason: 'youtube_livechat_ended', updatedAt: 1,
+  };
+  act(() => api.pushConnections?.([youtube]));
+  const wrapper = renderer.root.findByProps({ 'aria-describedby': 'destination-reason-youtube' });
+  const button = () => wrapper.findByType('button');
+  const hint = wrapper.findByProps({ role: 'tooltip' });
+  expect(hint.children).toEqual(['YouTube live chat ended']);
+  expect(wrapper.props.tabIndex).toBe(0);
+  expect(wrapper.props['aria-describedby']).toBe(hint.props.id);
+  expect(button().props.disabled).toBe(true);
+  expect(button().props.title).toBeUndefined();
+  act(() => api.pushConnections?.([{ ...youtube, reason: 'event_not_started' }]));
+  expect(wrapper.findByProps({ role: 'tooltip' }).children).toEqual(['Event hasn’t started']);
+  act(() => api.pushConnections?.([{ ...youtube, status: 'connected', reason: null }]));
+  expect(wrapper.findAllByProps({ role: 'tooltip' })).toHaveLength(0);
+  expect(wrapper.props.tabIndex).toBeUndefined();
+  expect(button().props.disabled).toBe(false);
+  expect(api.enqueueChatSend).not.toHaveBeenCalled();
+});
 
 it('requires a selection, locks a reply through manual retry and makes broadcasting explicit', async () => {
   await act(async () => { renderer = TestRenderer.create(<App />); });

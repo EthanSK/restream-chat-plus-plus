@@ -167,13 +167,16 @@ export function ChatRecipient({ views, connections, onFollowLatest }: {
           const current = channel?.platform === platform && connected ? channel : undefined;
           const direct = options.find((c) => c.kind === 'direct');
           const primary = options.length === 1 ? options[0] : direct && (current ?? direct);
-          const reason = offlineReason(connections.find((c) => c.platform === platform));
+          const reason = options.length ? undefined : offlineReason(connections.find((c) => c.platform === platform));
+          const reasonId = reason ? `destination-reason-${platform}` : undefined;
           const selected = !!current;
           return (
-            <span key={platform} className="destination-choice" title={options.length ? undefined : reason}>
+            <span key={platform} className="destination-choice"
+              tabIndex={reason ? 0 : undefined} aria-describedby={reasonId}>
+              {reason && <span id={reasonId} role="tooltip" className="destination-reason">{reason}</span>}
               {(primary || !options.length) && (
                 <button type="button" aria-pressed={selected} disabled={!primary}
-                  title={primary ? describe(primary) : reason}
+                  title={primary ? describe(primary) : undefined}
                   aria-label={primary ? describe(primary) : `${label} · ${reason}`}
                   onClick={() => primary && select(primary)}>
                   {label}
