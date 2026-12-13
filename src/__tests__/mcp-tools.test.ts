@@ -274,3 +274,13 @@ describe('mcp tools: runtime-only stubs return guiNotIntrospectable', () => {
     expect(r.hint).toMatch(/native voice list/);
   });
 });
+
+it('keeps Follow latest opt-in and changes only that setting', async () => {
+  const original = loadSettings(storeFile);
+  expect(original.followLatest).toBe(false);
+  await call('set_follow_latest', { enabled: true });
+  expect(loadSettings(storeFile)).toEqual({ ...original, followLatest: true });
+  await expect(call('set_follow_latest', { enabled: 'false' })).rejects.toThrow();
+  await call('set_follow_latest', { enabled: false });
+  expect(loadSettings(storeFile)).toEqual(original);
+});

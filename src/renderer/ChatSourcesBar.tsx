@@ -29,6 +29,7 @@ export function ChatSourcesBar({
   onDirectDisconnect,
 }: Props): React.ReactElement {
   const [open, setOpen] = useState(false);
+  const [actionError, setActionError] = useState('');
   const [busyProvider, setBusyProvider] = useState<DirectChatProvider>();
   const byProvider = useMemo(
     () => new Map(directConnections.map((connection) => [connection.provider, connection])),
@@ -39,9 +40,12 @@ export function ChatSourcesBar({
     provider: DirectChatProvider,
     action: (provider: DirectChatProvider) => Promise<void>,
   ): Promise<void> => {
+    setActionError('');
     setBusyProvider(provider);
     try {
       await action(provider);
+    } catch {
+      setActionError(`Couldn’t update the ${providerLabel(provider)} connection. Try again.`);
     } finally {
       setBusyProvider(undefined);
     }
@@ -113,7 +117,7 @@ export function ChatSourcesBar({
                       ? restreamConnection.status === 'connected'
                         ? 'Connected to the combined Restream feed'
                         : `Signed in · ${restreamConnection.status}`
-                      : 'Use the existing Sign in to Restream button'}
+                      : 'Choose Sign in to Restream in the toolbar'}
                   </span>
                 </div>
               </div>
@@ -144,7 +148,7 @@ export function ChatSourcesBar({
                     <button
                       type="button"
                       className={`btn${connected ? ' ghost' : ' primary'}`}
-                      disabled={busy || connection.status === 'not-configured'}
+                      disabled={busy || !!busyProvider || connection.status === 'not-configured'}
                       onClick={() =>
                         void run(
                           provider,
@@ -158,9 +162,10 @@ export function ChatSourcesBar({
                 );
               })}
             </div>
+            {actionError && <p role="alert">{actionError}</p>}
             <p className="chat-sources-foot">
-              Twitch and Kick messages are read and sent directly. Other connected
-              channels send through Restream.
+              Twitch and Kick can connect directly or through Restream. Replies use the original connection.
+              Broadcast uses Restream first, then direct platforms missing from Restream.
             </p>
           </div>
         </>

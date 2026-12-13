@@ -26,7 +26,8 @@ export function channelKey(channel: ChatChannel): string {
 
 export function channelLabel(channel: ChatChannel): string {
   const name = channel.name || channel.channelId;
-  return `${PLATFORM_LABELS[channel.platform]} · ${name}${channel.kind === 'direct' ? ' (direct)' : ''}`;
+  const route = channel.kind === 'direct' ? 'Direct' : 'Restream';
+  return `${PLATFORM_LABELS[channel.platform]} · ${route} · ${name}`;
 }
 
 function nonempty(value: unknown): value is string {
@@ -47,4 +48,12 @@ export function isChatTarget(value: unknown): value is ChatTarget {
   if (target.kind === 'direct') return target.platform === 'twitch' || target.platform === 'kick';
   return target.kind === 'restream' && Object.hasOwn(PLATFORM_LABELS, target.platform) &&
     target.platform !== 'unknown' && target.platform !== 'tiktok';
+}
+
+export function offlineReason(connection?: ChatConnection) {
+  if (connection?.platform === 'tiktok') return 'Read only';
+  if (connection?.reason === 'event_not_started') return 'Event hasn’t started';
+  if (connection?.reason === 'youtube_livechat_ended') return 'YouTube live chat ended';
+  if (connection?.reason === 'twitter_broadcast_not_running') return 'X broadcast isn’t running';
+  return connection?.reason || (connection?.status === 'connecting' ? 'Connecting…' : 'Disconnected');
 }

@@ -147,7 +147,7 @@ describe('ChatSourcesBar', () => {
     expect(connectButtons.every((button) => button.props.disabled === true)).toBe(true);
   });
 
-  it('explains that connected direct sources both read and send', () => {
+  it('explains the two routes, reply lock and broadcast priority', () => {
     const { renderer } = render([
       { provider: 'twitch', status: 'connected' },
       { provider: 'kick', status: 'connected' },
@@ -156,7 +156,7 @@ describe('ChatSourcesBar', () => {
       renderer.root.findByProps({ 'aria-label': 'Manage Twitch chat source' }).props.onClick();
     });
     expect(renderer.root.findByProps({ className: 'chat-sources-foot' }).children.join('')).toBe(
-      'Twitch and Kick messages are read and sent directly. Other connected channels send through Restream.',
+      'Twitch and Kick can connect directly or through Restream. Replies use the original connection. Broadcast uses Restream first, then direct platforms missing from Restream.',
     );
   });
 });

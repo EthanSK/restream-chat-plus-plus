@@ -381,3 +381,12 @@ describe('mcp tools v0.1.64: update_logs_tail', () => {
     expect(result.triedPaths?.some((p) => p.includes('Library/Logs'))).toBe(true);
   });
 });
+
+it('reads both connection routes and updates Follow latest through the live settings owner', async () => {
+  const connections = [{ platform: 'youtube', status: 'connected' }];
+  const directConnections = [{ provider: 'twitch', status: 'connected' }];
+  const bridge = buildBridge({ getRuntimeStatus: () => ({ connections, directConnections }) });
+  expect(await call('list_connections', {}, bridge)).toEqual({ connections, directConnections });
+  await call('set_follow_latest', { enabled: true }, bridge);
+  expect(await call('list_settings', {}, bridge)).toMatchObject({ followLatest: true });
+});

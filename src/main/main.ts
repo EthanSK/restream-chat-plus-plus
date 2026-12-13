@@ -2560,6 +2560,7 @@ app.on('ready', async () => {
       clearChat,
       clearChatOnSignOut,
       chat,
+      directChat,
       oauth,
       checkForUpdatesNow: () => performUpdateCheck(true),
       store,

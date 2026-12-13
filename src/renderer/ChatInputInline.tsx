@@ -5,6 +5,8 @@ import type { ChatTarget } from '../shared/types';
 interface Props {
   target?: ChatTarget;
   draftKey?: string;
+  onDraftChange?: (hasText: boolean) => void;
+  following?: boolean;
   focusRequest?: number;
   authenticated: boolean;
   connected: boolean;
@@ -68,13 +70,18 @@ export function ChatInputInline({
   onSend,
   target,
   draftKey = 'default',
+  onDraftChange,
+  following,
   focusRequest,
 }: Props): React.ReactElement | null {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const mention = target?.kind === 'restream' && target.replyTo
     ? `@${target.replyTo.username.replace(/^@/, '').replace(/\s+/g, ' ')} ` : '';
   const text = drafts[draftKey] ?? mention;
-  const setText = (value: string) => setDrafts((prev) => ({ ...prev, [draftKey]: value }));
+  const setText = (value: string) => {
+    onDraftChange?.(value.length > 0);
+    setDrafts((prev) => ({ ...prev, [draftKey]: value }));
+  };
   const hasMessage = text.trim().length > 0 && text.trim() !== mention.trim();
   const taRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -195,10 +202,10 @@ export function ChatInputInline({
       onSend(value);
     } catch (err) {
       // The parent's onSend wraps a fire-and-forget IPC + a state
-      // update; throwing here would be a programmer error. Log + carry
-      // on — we still clear the input so the user can keep typing.
+      // update; throwing here would be a programmer error. Keep the draft on a local error.
       // eslint-disable-next-line no-console
       console.error('[ChatInputInline] onSend threw', err);
+      return;
     }
     setDrafts((prev) => {
       const next = { ...prev };
@@ -222,8 +229,9 @@ export function ChatInputInline({
   };
 
   const placeholder = connected
-    ? 'Send a chat message — Enter to send, Shift+Enter for newline'
-    : target ? 'Waiting for this channel to reconnect…' : 'Choose a channel or click Reply';
+    ? target?.kind === 'broadcast' ? 'Message all connected channels' : 'Write a message'
+    : target ? 'Waiting for this channel to reconnect…'
+    : following ? 'Waiting for a viewer message' : 'Choose a channel or click Reply';
 
   return (
     <div className="chat-input chat-input-inline">
@@ -233,6 +241,9 @@ export function ChatInputInline({
         className="chat-input-text"
         value={text}
         placeholder={placeholder}
+        aria-description="Enter to send, Shift+Enter for a new line"
+        onCompositionStart={() => onDraftChange?.(true)}
+        onCompositionEnd={(e) => onDraftChange?.(!!e.currentTarget.value)}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         rows={1}
@@ -244,7 +255,7 @@ export function ChatInputInline({
         className="btn primary chat-input-send"
         onClick={() => doSend()}
         disabled={!connected || !hasMessage}
-        title="Send"
+        title={target?.kind === 'broadcast' ? 'Broadcast to all channels' : 'Send'}
         aria-label={target?.kind === 'broadcast' ? 'Broadcast to all channels' : 'Send'}
       >
         {target?.kind === 'broadcast' ? 'Broadcast' : <svg

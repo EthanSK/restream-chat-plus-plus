@@ -6,6 +6,7 @@ import type { ChatHistoryStatus } from './useChatHistory';
 import {
   ChatMessage,
   ConnectionState,
+  type Platform,
   PLATFORM_COLORS,
   PLATFORM_LABELS,
 } from '../shared/types';
@@ -17,6 +18,8 @@ interface Props {
   firstItemIndex?: number;
   historyControls?: HistoryControls;
   authenticated: boolean;
+  hasDirect?: boolean;
+  view?: 'all' | Platform;
   /**
    * The current WebSocket connection state, used as the SINGLE SOURCE OF
    * TRUTH for the empty-feed copy. Previously this component always said
@@ -95,6 +98,8 @@ export function ChatFeed({
   firstItemIndex,
   historyControls,
   authenticated,
+  hasDirect,
+  view = 'all',
   connection,
   onSetUserSilenced,
   onHideUser,
@@ -108,13 +113,7 @@ export function ChatFeed({
       <div className="feed" onContextMenu={onFeedContextMenu}>
         <div className="empty">
           <h2>Welcome to Restream Chat++</h2>
-          <p>
-            A native, cross-platform replacement for the official Restream Chat
-            desktop app — built because the official one is x86 Electron under
-            Rosetta and crashes on every audio queue.
-          </p>
-          <p>Sign in with Restream above to start streaming live chat into this
-            window.</p>
+          <p>Sign in to Restream or connect Twitch or Kick in Chat sources.</p>
         </div>
       </div>
     );
@@ -124,7 +123,9 @@ export function ChatFeed({
       <div className="feed feed-empty" onContextMenu={onFeedContextMenu}>
         <ChatHistoryHeader context={historyControls} />
         <div className="empty">
-          <EmptyFeedBody connection={connection} />
+          {view !== 'all' ? <h2>No {PLATFORM_LABELS[view]} messages yet</h2>
+            : hasDirect ? <h2>Listening for chat…</h2>
+            : <EmptyFeedBody connection={connection} />}
         </div>
       </div>
     );
@@ -171,10 +172,7 @@ function EmptyFeedBody({
         <>
           <h2>Listening for chat…</h2>
           <p>
-            Connected to Restream. Once a viewer messages on any of your
-            linked platforms, it&apos;ll show up here. If you&apos;ve sent a
-            test message and nothing&apos;s arrived, open Logs → raw-frames.jsonl
-            to see exactly what the WebSocket is forwarding.
+            Messages from connected Restream channels appear here.
           </p>
         </>
       );
@@ -201,8 +199,7 @@ function EmptyFeedBody({
           <h2>Connection error</h2>
           <p>{connection.lastError ?? 'Unknown error'}</p>
           <p>
-            Check Logs → raw-frames.jsonl for details, or sign out + back in to
-            re-run the OAuth flow.
+            Choose Reconnect in the toolbar.
           </p>
         </>
       );
@@ -210,7 +207,7 @@ function EmptyFeedBody({
       return (
         <>
           <h2>Disconnected</h2>
-          <p>The WebSocket is currently closed. Sign out + back in to reconnect.</p>
+          <p>Choose Reconnect in the toolbar.</p>
         </>
       );
     case 'idle':

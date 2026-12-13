@@ -43,9 +43,13 @@ Self-hosted? You'll need a Restream developer app:
 
 Click **Reply** next to a message to send to its original channel. Direct Twitch and Kick replies include the original message ID. Restream replies start with an editable @name. These are public chat messages. If the channel disconnects, retries stay on that channel. Older messages without a known channel have Reply disabled.
 
-Choose a platform above the feed to read that chat and keep a separate draft. If more than one channel is available, choose one under **Send to**. Drafts last while the window is open. Switching views leaves speech and notification settings alone.
+**All** combines the feeds. Choose a platform above the feed to read that chat and keep a separate draft. Switching views leaves speech and notification settings alone.
 
-For an announcement, choose **All**, then **Broadcast to all channels** under **Send to**. After you send, choose a destination again.
+Under **Send to**, click a platform to write there without changing the feed. When both routes are available, the platform button starts with Direct. Use the arrow for Restream or another account. Check the route and account below the buttons. Hover over an unavailable platform to see why.
+
+In **All**, turn on **Follow latest** to select the channel of the latest visible live viewer message. This setting starts off and is saved. Typing locks the channel until the draft is sent or cleared. Choosing a channel pauses following until you send or click **Resume**. Use **Reply** for a specific message. Loading older messages, your own posts and hidden messages never drive this selection.
+
+For an announcement, choose **All**, then **Broadcast**. Sending, switching views or starting a reply exits Broadcast. Broadcast sends through Restream and adds direct Twitch or Kick when Restream does not already cover that platform.
 
 ## Optional direct Twitch and Kick chat
 
@@ -53,8 +57,8 @@ The Chat sources row lets users connect either provider independently. Direct
 messages enter the same timeline, notification, filter, and TTS pipeline as
 Restream messages. The toolbar viewer total combines Restream with direct
 Twitch and Kick, while its dropdown keeps the Restream and Direct platform
-counts in separate sections. Messages are read and sent directly for connected
-Twitch and Kick accounts; other channels continue to send through Restream.
+counts in separate sections. Twitch and Kick can use either route. Other supported
+channels use Restream. Replies keep the route that delivered the message.
 
 - **Twitch:** register a public Chat Bot app, save its client ID as
   `TWITCH_CLIENT_ID` or in macOS Keychain under service `api.twitch.tv`, then

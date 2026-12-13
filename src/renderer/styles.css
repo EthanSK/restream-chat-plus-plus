@@ -481,13 +481,14 @@ body {
   box-shadow: inset 0 -2px var(--accent);
   font-weight: 600;
 }
-.chat-views button:hover, .reply-btn:hover:enabled, .chat-recipient button:hover {
+.chat-views button:hover, .reply-btn:hover:enabled, .chat-recipient button:hover:enabled {
   color: var(--text-0);
   background: var(--bg-2);
 }
 .reply-btn:disabled { color: var(--text-3); cursor: default; }
 .chat-recipient {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   flex: none;
@@ -497,15 +498,54 @@ body {
   font-size: 12px;
   color: var(--text-1);
 }
-.chat-recipient select {
-  flex: 1;
+.destination-pills, .destination-detail {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
   min-width: 0;
-  padding: 3px 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-2);
-  color: var(--text-0);
+  flex-wrap: wrap;
+}
+.destination-pills > span:first-child { color: var(--text-2); margin-right: 2px; }
+.destination-choice { display: inline-flex; align-items: stretch; }
+.destination-pills button, .destination-menu {
   font: inherit;
-  border-radius: 5px;
+  color: var(--text-1);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  border-radius: 99px;
+  line-height: 16px;
+}
+.destination-pills button:hover:enabled, .destination-menu:hover { border-color: var(--text-2); }
+.destination-pills button[aria-pressed="true"], .destination-menu.active {
+  color: var(--text-0);
+  background: #163457;
+  border-color: var(--accent);
+}
+.destination-pills button:disabled { color: var(--text-2); background: transparent; cursor: default; }
+.destination-pills .broadcast-choice { margin-left: auto; }
+.destination-pills .broadcast-choice:enabled, .broadcast-context { color: #f2c66c; }
+.destination-choice button:not(:last-child) { border-radius: 99px 0 0 99px; }
+.destination-choice button + .destination-menu { border-radius: 0 99px 99px 0; padding-inline: 6px; }
+.destination-menu { position: relative; }
+.destination-menu select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.destination-menu:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.destination-detail { color: var(--text-2); font-size: 11.5px; gap: 8px; }
+.destination-detail label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: var(--text-1); }
+.destination-detail input { margin: 0; accent-color: var(--accent-hot); }
+.destination-detail [role="status"] { flex: 1; min-width: 80px; overflow-wrap: anywhere; }
+@media (max-width: 440px) {
+  .chat-recipient { padding-inline: 8px; }
+  .destination-pills { gap: 4px; }
+  .destination-pills button, .destination-menu { padding-inline: 6px; }
 }
 .chat-recipient button { flex: none; }
 .reply-context { flex: 1; overflow-wrap: anywhere; }
@@ -590,9 +630,9 @@ body {
   top: calc(100% + 6px);
   left: 12px;
   width: min(430px, calc(100vw - 24px));
-  max-height: 70vh;
+  max-height: min(65vh, 100vh - 160px);
   z-index: 900;
-  overflow: hidden;
+  overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-1);

@@ -27,7 +27,7 @@ import {
 } from './auth-bootstate';
 import { ChatSourcesBar } from './ChatSourcesBar';
 import { connectedChannels } from '../shared/chat-target';
-import { ChatViews, ChatRecipient, useChatViews } from './ChatViews';
+import { byPlatform, ChatViews, ChatRecipient, useChatViews } from './ChatViews';
 import { ChatFeed } from './ChatFeed';
 import { ChatInputInline } from './ChatInputInline';
 import {
@@ -124,8 +124,6 @@ export function App(): React.ReactElement {
   const activeRestream = restreamReady ? connections : [];
   const channels = connectedChannels(activeRestream, directConnections);
   const hasDirect = directConnections.some((c) => c.status === 'connected');
-  const views = useChatViews(channels, hasDirect || activeRestream.some((c) => c.status === 'connected'));
-  const showComposer = auth.authenticated || hasDirect || !!views.target;
   // v0.1.94 — latest live-viewer snapshot (null until the first push/pull
   // lands; the ViewerCount chip renders nothing for null OR not-live).
   const [viewerStats, setViewerStats] = useState<ViewerStatsSnapshot | null>(
@@ -215,6 +213,16 @@ export function App(): React.ReactElement {
     () => compileHiddenUsersSet(settings.hiddenUsers ?? []),
     [settings.hiddenUsers],
   );
+  // Only the live feed can drive Follow latest. Paging through saved chat must never change Send to.
+  const latest = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (!m.self && settings.filter.platforms[m.platform] !== false && !isHiddenUser(m.username, hiddenUsersSet)) return m;
+    }
+  }, [messages, settings.filter.platforms, hiddenUsersSet]);
+  const views = useChatViews(channels, hasDirect || activeRestream.some((c) => c.status === 'connected'),
+    settings.followLatest, latest);
+  const showComposer = auth.authenticated || hasDirect || !!views.target;
   const showSendNotice = (text: string, needsLogin = false, clientId?: ChatMessage['id']): void => {
     // The id makes repeated identical failures visible as fresh state changes.
     // Without it, two consecutive `no-session-cookies` bails would set the
@@ -833,7 +841,7 @@ export function App(): React.ReactElement {
     ...channels.map((c) => c.platform),
     ...messages.map((m) => m.platform),
     ...history.messages.map((m) => m.platform),
-  ])).filter((platform) => platform !== 'unknown');
+  ])).filter((platform) => platform !== 'unknown').sort(byPlatform);
 
   const isUserSilenced = (username: string): boolean =>
     hasExactSilenceRule(settings.filters.tts.ignoreUsernameRegex, username) ||
@@ -1179,7 +1187,7 @@ export function App(): React.ReactElement {
          * up; the toolbar label stays accurate underneath.)
          */}
         <span className="status-label">
-          {bootPending ? 'Checking sign-in…' : statusLabel(conn, auth)}
+          {bootPending ? 'Checking sign-in…' : hasDirect && !auth.authenticated ? 'Restream signed out' : statusLabel(conn, auth)}
         </span>
         {auth.authenticated && (
           <button
@@ -1263,15 +1271,11 @@ export function App(): React.ReactElement {
         >
           Logs
         </button>
+        {(auth.authenticated || hasDirect) && (
+          <button className="btn ghost" onClick={() => setDrawerOpen(true)}>Settings</button>
+        )}
         {auth.authenticated ? (
-          <>
-            <button className="btn ghost" onClick={() => setDrawerOpen(true)}>
-              Settings
-            </button>
-            <button className="btn" onClick={onSignOut}>
-              Sign out
-            </button>
-          </>
+          <button className="btn" onClick={onSignOut}>Sign out</button>
         ) : bootPending ? (
           // v0.1.71 — defence-in-depth. The overlay covers the toolbar
           // already, but we ALSO suppress the bare Sign In button so a
@@ -1313,10 +1317,9 @@ export function App(): React.ReactElement {
             void loadOlderMessages(oldestSavedLiveMessage?.historySequence);
           },
         }}
-        authenticated={
-          auth.authenticated ||
-          directConnections.some((connection) => connection.status === 'connected')
-        }
+        authenticated={auth.authenticated || hasDirect}
+        hasDirect={hasDirect}
+        view={views.view}
         connection={conn}
         onSetUserSilenced={(username, silenced) => void handleSetUserSilenced(username, silenced)}
         onHideUser={handleHideUser}
@@ -1333,8 +1336,15 @@ export function App(): React.ReactElement {
         // ChatFeed relays the click on the ⚠ affordance; App re-runs the loop.
         onRetrySend={handleRetrySend}
       />
-      {showComposer && <ChatRecipient views={views} />}
+      {showComposer && <ChatRecipient views={views} connections={activeRestream}
+        onFollowLatest={(followLatest) => {
+          if (followLatest) views.startFollowing();
+          void updateSettings({ ...settings, followLatest });
+        }} />}
       <ChatInputInline
+        key={views.session}
+        onDraftChange={views.onDraftChange}
+        following={views.following}
         authenticated={showComposer}
         connected={views.connected}
         draftKey={views.draftKey}

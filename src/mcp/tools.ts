@@ -115,6 +115,7 @@ export interface LiveSettingsBridge {
     connectionStatus?: unknown;
     latestUpdateInfo?: unknown;
     connections?: unknown;
+    directConnections?: unknown;
     voices?: unknown;
   };
   /**
@@ -449,14 +450,13 @@ const listRecentMessages: ToolDefinition = {
 const listConnections: ToolDefinition = {
   name: 'list_connections',
   description:
-    'List connected streaming platforms (Twitch, YouTube, etc.) per ' +
-    "Restream's `connection_info` WS frame. Requires the running GUI — " +
+    'List Restream channels and direct Twitch and Kick connections. Requires the running GUI — ' +
     'live WS state is not persisted to disk.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   handler: async (_args, ctx) => {
     const runtime = ctx.live?.getRuntimeStatus?.();
     if (runtime?.connections != null) {
-      return { connections: runtime.connections };
+      return { connections: runtime.connections, directConnections: runtime.directConnections };
     }
     return {
       connections: null,
@@ -559,6 +559,21 @@ const setTtsPitch: ToolDefinition = {
       ...s,
       tts: { ...s.tts, pitch },
     }));
+  },
+};
+
+const setFollowLatest: ToolDefinition = {
+  name: 'set_follow_latest',
+  description: 'In All, follow the latest viewer’s channel until typing or choosing a destination. Never sends a message.',
+  inputSchema: {
+    type: 'object',
+    properties: { enabled: { type: 'boolean' } },
+    required: ['enabled'],
+    additionalProperties: false,
+  },
+  handler: async (args, ctx) => {
+    const followLatest = requireBoolean(args, 'enabled');
+    return mutateSettingsVia(ctx, (s) => ({ ...s, followLatest }));
   },
 };
 
@@ -1169,6 +1184,7 @@ export const TOOLS: ToolDefinition[] = [
   setTtsVolume,
   setTtsRate,
   setTtsPitch,
+  setFollowLatest,
   setTtsEnabled,
   setNotificationsEnabled,
   setPlayNotificationSound,

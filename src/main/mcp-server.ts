@@ -29,6 +29,7 @@ import {
 import type { LiveSettingsBridge, ToolContext } from '../mcp/tools';
 import { IPC, type Settings } from '../shared/types';
 import type { Store } from './store';
+import type { DirectChatSources } from './direct-chat-sources';
 import type { ChatClient } from './ws-client';
 import type { OAuthCoordinator } from './oauth';
 // v0.1.64 — wire the updater state machine into the MCP bridge so the
@@ -51,6 +52,7 @@ export interface McpServerDeps {
   clearChatOnSignOut: () => void;
   /** WS chat client — exposes connection state + per-platform list. */
   chat: ChatClient;
+  directChat: Pick<DirectChatSources, 'getConnections'>;
   /** OAuth coordinator — used by `sign_out` to clear the in-memory token. */
   oauth: OAuthCoordinator;
   /** Force a GH-Releases update check; resolves with the resulting info. */
@@ -136,6 +138,8 @@ export async function startInProcessMcpServer(
     getRuntimeStatus: () => ({
       connectionStatus: deps.chat.getState(),
       connections: deps.chat.getConnections(),
+      directConnections: deps.directChat.getConnections().map(({ provider, status, accountId, accountName }) =>
+        ({ provider, status, accountId, accountName })),
       // v0.1.64 — wire latestUpdateInfo through the GH-Releases poller's
       // last cached broadcast. Pre-v0.1.64 this returned `null`, which
       // hid the (resolved!) v0.1.62→v0.1.63 update from any agent

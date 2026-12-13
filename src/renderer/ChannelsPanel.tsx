@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { offlineReason } from '../shared/chat-target';
 import {
   ChatConnection,
   PLATFORM_COLORS,
@@ -136,8 +137,8 @@ export function ChannelsPanel({ connections }: Props): React.ReactElement | null
       <button
         type="button"
         className={`btn ghost channels-trigger${open ? ' is-open' : ''}`}
-        title="Connected channels"
-        aria-label="Connected channels"
+        title="Restream channels"
+        aria-label="Restream channels"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
@@ -153,7 +154,7 @@ export function ChannelsPanel({ connections }: Props): React.ReactElement | null
             />
           ))}
         </span>
-        <span className="channels-label">connected</span>
+        <span className="channels-label">Restream</span>
       </button>
       {open && (
         <ChannelsPopover
@@ -175,9 +176,9 @@ function ChannelsPopover({
   return (
     <>
       <div className="channels-scrim" onClick={onClose} />
-      <div className="channels-popover" role="dialog" aria-label="Connected channels">
+      <div className="channels-popover" role="dialog" aria-label="Restream channels">
         <div className="channels-popover-head">
-          <h3>Connected channels</h3>
+          <h3>Restream Channels</h3>
           <button
             type="button"
             className="btn icon ghost"
@@ -216,7 +217,7 @@ function ChannelsPopover({
                       </span>
                       {c.reason ? (
                         <span className="channels-reason" title={c.reason}>
-                          {c.reason}
+                          {offlineReason(c)}
                         </span>
                       ) : null}
                       {c.url ? (

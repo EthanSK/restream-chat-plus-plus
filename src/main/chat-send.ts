@@ -450,12 +450,12 @@ export async function ensureRestreamChatCookies(
  * full list of connection identifiers the reply should fan out to. We
  * default to every CURRENTLY-CONNECTED connection (matching what the
  * official Compose window does when the user doesn't pick a specific
- * platform). If none are connected we still try every known connection
- * — better than silently dropping.
+ * platform). Only older callers without a target can fall back to known
+ * channels when none are connected. — GPT-6.3 Astra
  */
-function selectConnectionIdentifiers(connections: ChatConnection[]): string[] {
+function selectConnectionIdentifiers(connections: ChatConnection[], allowOfflineFallback = true): string[] {
   const connected = connections.filter((c) => c.status === 'connected');
-  const source = connected.length > 0 ? connected : connections;
+  const source = connected.length || !allowOfflineFallback ? connected : connections;
   return source.map((c) => c.connectionIdentifier).filter((s) => !!s);
 }
 
@@ -1060,8 +1060,9 @@ export async function sendChatText(opts: ChatSendOptions): Promise<SendTextResul
   }
 
   const target = opts.target;
+  // Broadcast promises connected channels only. A reconnect during retry must not expand it to offline ones.
   const ids = !target || target.kind === 'broadcast'
-    ? selectConnectionIdentifiers(opts.connections)
+    ? selectConnectionIdentifiers(opts.connections, !target)
     : opts.connections.some((c) => target.kind === 'restream' && c.status === 'connected' &&
         c.connectionIdentifier === target.channelId && c.platform === target.platform)
       ? [target.channelId]

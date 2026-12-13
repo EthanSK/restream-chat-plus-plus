@@ -1,64 +1,111 @@
-import React, { useState } from 'react';
-import { channelKey, channelLabel, isChatTarget } from '../shared/chat-target';
-import { PLATFORM_LABELS, type ChatChannel, type ChatMessage, type ChatTarget, type Platform } from '../shared/types';
+import React, { useRef, useState } from 'react';
+import { channelKey, channelLabel, isChatTarget, offlineReason } from '../shared/chat-target';
+import { PLATFORM_LABELS, type ChatChannel, type ChatConnection, type ChatMessage, type ChatTarget, type Platform } from '../shared/types';
 
 type View = 'all' | Platform;
-type Selections = Partial<Record<View, ChatTarget>>;
-
-function draftKey(view: View, target?: ChatTarget): string {
-  if (!target || target.kind === 'broadcast') return `${view}:${target?.kind ?? 'none'}`;
-  return JSON.stringify([view, channelKey(target), target.replyTo?.messageId]);
-}
-
-/** View changes only affect the feed and composer. Speech and notification filters stay global. — GPT-6.3 Astra */
-export function useChatViews(channels: ChatChannel[], canBroadcast: boolean) {
-  const [view, setView] = useState<View>('all');
-  const [selections, setSelections] = useState<Selections>({});
-  const [focusRequest, setFocusRequest] = useState(0);
-  const target = selections[view];
-  const available = channels.filter((c) => view === 'all' || c.platform === view);
-  const isConnected = (channel: ChatChannel) => channels.some((c) => channelKey(c) === channelKey(channel));
-  const connected = target?.kind === 'broadcast' ? canBroadcast : !!target && isConnected(target);
-
-  const select = (next?: ChatTarget) => {
-    setSelections((prev) => ({ ...prev, [view]: next }));
-    setFocusRequest((n) => n + 1);
-  };
-  const switchView = (next: View) => {
-    const matches = channels.filter((c) => c.platform === next);
-    if (next !== 'all' && !selections[next] && matches.length === 1) {
-      setSelections((prev) => ({ ...prev, [next]: matches[0] }));
-    }
-    setView(next);
-    setFocusRequest((n) => n + 1);
-  };
-  const reply = (message: ChatMessage) => {
-    const channel = message.target;
-    if (message.self || !isChatTarget(channel) || channel.kind === 'broadcast' ||
-        channel.platform !== message.platform || !message.id || !message.username.trim()) return;
-    select({ ...channel, replyTo: { username: message.username, messageId: message.id } });
-  };
-  const endReply = () => {
-    if (!target || target.kind === 'broadcast') return;
-    const channel = { ...target };
-    delete channel.replyTo;
-    select(channel);
-  };
-  const afterSend = () => {
-    if (target?.kind === 'broadcast') select();
-    else if (target?.replyTo) endReply();
-  };
-  return {
-    view, switchView, target, connected, available, select, reply, endReply, afterSend,
-    focusRequest, draftKey: draftKey(view, target), selections,
-    reset: () => { setSelections({}); setView('all'); },
-  };
-}
-
+type Selections = Partial<Record<View, ChatChannel>>;
 type Views = ReturnType<typeof useChatViews>;
 
+/** Keep reading, posting, and replying independent. Only the All composer can follow live chat. — GPT-6.3 Astra */
+export function useChatViews(channels: ChatChannel[], canBroadcast: boolean, followLatest: boolean, latest?: ChatMessage) {
+  const [session, setSession] = useState(0);
+  const [view, setView] = useState<View>('all');
+  const [selections, setSelections] = useState<Selections>({});
+  const [replies, setReplies] = useState<Partial<Record<View, ChatTarget>>>({});
+  const [broadcast, setBroadcast] = useState(false);
+  const [autoDraft, setAutoDraft] = useState<ChatChannel>();
+  const manualDrafts = useRef(new Set<string>());
+  const [focusRequest, setFocusRequest] = useState(0);
+  const available = channels.filter((c) => view === 'all' || c.platform === view);
+  const single = view !== 'all' && available.length === 1 ? available[0] : undefined;
+  const broadcasting = view === 'all' && broadcast;
+  const following = !broadcasting && view === 'all' && followLatest && !selections.all && !replies.all;
+  // Ethan's "last platform" means the exact incoming channel, never an arbitrary account on it.
+  const automatic = following ? incomingChannel(latest) : undefined;
+  const destination = selections[view] ?? (view === 'all' ? autoDraft ?? automatic : single);
+  const target: ChatTarget | undefined = broadcasting ? { kind: 'broadcast' } : replies[view] ?? destination;
+  const connected = target?.kind === 'broadcast' ? canBroadcast
+    : !!target && available.some((c) => channelKey(c) === channelKey(target));
+  const focus = () => setFocusRequest((n) => n + 1);
+  const select = (next?: ChatChannel) => {
+    if (view === 'all' && next && autoDraft && channelKey(autoDraft) === channelKey(next)) {
+      // Reopen the existing draft on this channel, including after a manual detour.
+      next = undefined;
+    }
+    setSelections((prev) => ({ ...prev, [view]: next }));
+    focus();
+  };
+  const startFollowing = () => {
+    // Opting into automatic selection must not hide a message already being typed.
+    if (!selections.all || !manualDrafts.current.has(channelKey(selections.all))) select();
+  };
+  const toggleBroadcast = () => {
+    setBroadcast((enabled) => !enabled);
+    focus();
+  };
+  const switchView = (next: View) => {
+    if (next !== view) setBroadcast(false);
+    setView(next);
+    focus();
+  };
+  const reply = (message: ChatMessage) => {
+    const channel = incomingChannel(message);
+    if (!channel || (view !== 'all' && view !== channel.platform)) return;
+    setBroadcast(false);
+    setReplies((prev) => ({ ...prev, [view]: {
+      ...channel, replyTo: { username: message.username, messageId: message.id },
+    } }));
+    focus();
+  };
+  const endReply = () => {
+    if (!target || target.kind === 'broadcast' || !target.replyTo) return;
+    setReplies((prev) => ({ ...prev, [view]: undefined }));
+    if (!broadcasting && !selections[view] && !(view === 'all' && (followLatest || autoDraft))) {
+      const channel = { ...target };
+      delete channel.replyTo;
+      select(channel);
+    } else focus();
+  };
+  const editingAuto = following || (!!autoDraft && view === 'all' && !replies.all && !selections.all && !broadcasting);
+  const onDraftChange = (hasText: boolean) => {
+    if (!target || target.kind === 'broadcast' || target.replyTo) return;
+    // Bind on the first edit, including IME composition. A disconnect must never redirect a draft.
+    if (editingAuto) setAutoDraft(hasText ? target : undefined);
+    else if (view === 'all') {
+      if (hasText) manualDrafts.current.add(channelKey(target));
+      else manualDrafts.current.delete(channelKey(target));
+    } else if (hasText && !selections[view]) setSelections((prev) => ({ ...prev, [view]: target }));
+  };
+  const afterSend = () => {
+    if (target?.kind === 'broadcast') {
+      setBroadcast(false);
+      focus();
+    } else if (target?.replyTo) endReply();
+    else if (editingAuto) setAutoDraft(undefined);
+    else if (view === 'all' && target) {
+      manualDrafts.current.delete(channelKey(target));
+      if (followLatest) select();
+    }
+  };
+  return {
+    view, switchView, target, connected, available, canBroadcast, select, reply, endReply, afterSend,
+    startFollowing, toggleBroadcast, focusRequest, draftKey: editingAuto ? 'all:latest' : draftKey(view, target), selections, replies,
+    followLatest, following, autoDraft, onDraftChange, session,
+    reset: () => {
+      setSession((n) => n + 1);
+      manualDrafts.current.clear();
+      setBroadcast(false);
+      setSelections({});
+      setReplies({});
+      setAutoDraft(undefined);
+      setView('all');
+    },
+  };
+}
+
 export function ChatViews({ views, platforms }: { views: Views; platforms: Platform[] }) {
-  const tabs = new Set<View>(['all', ...platforms, ...Object.keys(views.selections) as View[], views.view]);
+  const tabs = new Set<View>(['all', ...platforms, ...Object.keys(views.selections) as View[],
+    ...Object.keys(views.replies) as View[], views.view]);
   return (
     <nav className="chat-views" aria-label="Chat views">
       {Array.from(tabs, (view) => (
@@ -71,41 +118,117 @@ export function ChatViews({ views, platforms }: { views: Views; platforms: Platf
   );
 }
 
-export function ChatRecipient({ views }: { views: Views }) {
-  const { target, connected, available, select } = views;
+export function ChatRecipient({ views, connections, onFollowLatest }: {
+  views: Views;
+  connections: ChatConnection[];
+  onFollowLatest: (enabled: boolean) => void;
+}) {
+  const { target, connected, available, select, followLatest, following } = views;
   const channel = target?.kind === 'broadcast' ? undefined : target;
-  const selected = channel ? channelKey(channel) : target?.kind ?? '';
-  const options = channel && !connected ? [channel, ...available] : available;
   const describe = (c: ChatChannel) => {
     const label = channelLabel(c);
-    return options.some((other) => channelKey(other) !== channelKey(c) && channelLabel(other) === label)
+    return available.some((other) => channelKey(other) !== channelKey(c) && channelLabel(other) === label)
       ? `${label} · ${c.channelId}` : label;
   };
+  const all = views.view === 'all';
+  const platforms = new Set([...available.map((c) => c.platform),
+    ...connections.map((c) => c.platform).filter((p) => p !== 'unknown' && (all || p === views.view))]);
+  if (channel) platforms.add(channel.platform);
+  const status = channel && !connected ? ' · Disconnected' : '';
+  if (channel?.replyTo) return (
+    <div className="chat-recipient">
+      <span className="reply-context">
+        Reply to <strong>@{channel.replyTo.username.replace(/^@/, '')}</strong> · {describe(channel)}
+        <span className="channel-offline">{status}</span>
+      </span>
+      <button type="button" onClick={views.endReply}>Cancel reply</button>
+    </div>
+  );
+  if (target?.kind === 'broadcast') return (
+    <div className="chat-recipient">
+      <strong className="reply-context broadcast-context">Broadcast to all connected channels</strong>
+      <button type="button" onClick={views.toggleBroadcast}>Cancel broadcast</button>
+    </div>
+  );
+
+  if (!all && channel && connected && available.length === 1) return (
+    <div className="chat-recipient">
+      <span className="reply-context">Send to {describe(channel)}</span>
+    </div>
+  );
+
   return (
     <div className="chat-recipient">
-      {channel?.replyTo ? (
-        <>
-          <span className="reply-context">
-            Reply to <strong>@{channel.replyTo.username.replace(/^@/, '')}</strong> · {describe(channel)}
-          </span>
-          <button type="button" onClick={views.endReply}>Cancel reply</button>
-        </>
-      ) : (
-        <>
-          <label htmlFor="chat-destination">Send to</label>
-          <select id="chat-destination" value={selected} onChange={(event) => {
-            const key = event.target.value;
-            select(key === 'broadcast' ? { kind: 'broadcast' } : available.find((c) => channelKey(c) === key));
-          }}>
-            <option disabled value="">Choose a channel</option>
-            {options.map((c) => (
-              <option key={channelKey(c)} value={channelKey(c)}>{describe(c)}</option>
-            ))}
-            {views.view === 'all' && <option value="broadcast">Broadcast to all channels</option>}
-          </select>
-        </>
-      )}
-      {target && !connected && <span className="channel-offline">Disconnected</span>}
+      <div role="group" aria-label="Send to" className="destination-pills">
+        <span>Send to</span>
+        {Array.from(platforms).sort(byPlatform).map((platform) => {
+          const options = available.filter((c) => c.platform === platform);
+          const label = PLATFORM_LABELS[platform];
+          const current = channel?.platform === platform && connected ? channel : undefined;
+          const direct = options.find((c) => c.kind === 'direct');
+          const primary = options.length === 1 ? options[0] : direct && (current ?? direct);
+          const reason = offlineReason(connections.find((c) => c.platform === platform));
+          const selected = !!current;
+          return (
+            <span key={platform} className="destination-choice" title={options.length ? undefined : reason}>
+              {(primary || !options.length) && (
+                <button type="button" aria-pressed={selected} disabled={!primary}
+                  title={primary ? describe(primary) : reason}
+                  aria-label={primary ? describe(primary) : `${label} · ${reason}`}
+                  onClick={() => primary && select(primary)}>
+                  {label}
+                </button>
+              )}
+              {options.length > 1 && (
+                <span className={`destination-menu${selected ? ' active' : ''}`}>
+                  <span aria-hidden="true">{!direct && label} ▾</span>
+                  <select aria-label={`Choose ${label} channel`}
+                    value={current ? channelKey(current) : ''}
+                    onChange={(event) => {
+                      const choice = options.find((c) => channelKey(c) === event.target.value);
+                      if (choice) select(choice);
+                    }}>
+                    <option disabled value="">{label}</option>
+                    {options.map((c) => (
+                      <option key={channelKey(c)} value={channelKey(c)}>{describe(c)}</option>
+                    ))}
+                  </select>
+                </span>
+              )}
+            </span>
+          );
+        })}
+        {all && <button type="button" className="broadcast-choice" disabled={!views.canBroadcast}
+          onClick={views.toggleBroadcast}>Broadcast</button>}
+      </div>
+      <div className="destination-detail">
+        {all && <label><input type="checkbox" checked={followLatest}
+          onChange={(event) => onFollowLatest(event.target.checked)} />Follow latest</label>}
+        <span role="status" className={status ? 'channel-offline' : undefined}>
+          {channel ? describe(channel) + status : following ? 'Waiting for a viewer message' : 'Choose a channel'}
+          {following && views.autoDraft && ' · Channel locked'}
+        </span>
+        {all && followLatest && !following && <button type="button" onClick={() => select()}>Resume</button>}
+      </div>
     </div>
   );
 }
+
+function incomingChannel(message?: ChatMessage): ChatChannel | undefined {
+  const channel = message?.target;
+  if (!message || message.self || !message.id || !message.username.trim() ||
+      !isChatTarget(channel) || channel.kind === 'broadcast' || channel.replyTo ||
+      channel.platform !== message.platform) return;
+  return channel;
+}
+
+function draftKey(view: View, target?: ChatTarget): string {
+  if (!target || target.kind === 'broadcast') return `${view}:${target?.kind ?? 'none'}`;
+  return JSON.stringify([view, channelKey(target), target.replyTo?.messageId]);
+}
+
+export function byPlatform(a: Platform, b: Platform) {
+  return platformOrder.indexOf(a) - platformOrder.indexOf(b);
+}
+
+const platformOrder: Platform[] = ['twitch', 'kick', 'youtube', 'x', 'facebook', 'trovo', 'rumble', 'tiktok', 'unknown'];

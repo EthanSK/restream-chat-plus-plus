@@ -47,6 +47,17 @@ describe('chat-send', () => {
     expect(ids).toEqual(['a', 'b']);
   });
 
+  it('does not fall back to offline channels when an explicit broadcast loses its connections', async () => {
+    const fetchImpl = vi.fn();
+    const result = await sendChatText({
+      target: { kind: 'broadcast' }, text: 'announcement',
+      connections: [makeConn('a', 'error'), makeConn('b', 'connecting')],
+      parentWindow: null, fetchImpl,
+    });
+    expect(result.reason).toBe('no-active-connections');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('builds the headers Restream requires (x-axsrf-token + origin + cookie)', () => {
     const headers = __test_internals.buildHeaders('a=1; b=2', 'xsrf-abc');
     expect(headers['content-type']).toBe('application/json');
