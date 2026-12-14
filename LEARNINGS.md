@@ -1,5 +1,13 @@
 # Learnings
 
+## Follow latest and ignored messages — 14 December 2026
+
+An ignored message can still be visible. Use the same current text and username
+matches as the chat badges when looking back through live messages. Stored flags
+can be stale after Silence, Unsilence or a rule edit. Skip either kind of regex
+match, but stop at an eligible viewer with an unknown channel so a reply cannot
+silently go to an earlier account.
+
 ## Blank Restream sign-in after a network outage — 12 December 2026
 
 The login page timed out while the saved grant was recovering. Logging the

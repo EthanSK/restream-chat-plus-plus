@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rcpp } from './api';
 import {
   AuthBootState,
@@ -204,6 +204,14 @@ export function App(): React.ReactElement {
       compileIgnorePatterns(settings.filters?.notifications?.ignoreUsernameRegex ?? []),
     [settings.filters?.notifications?.ignoreUsernameRegex],
   );
+  const getMessageFilterFlags = useCallback((message: ChatMessage) => applyMessageFilters(
+    message.text,
+    ttsIgnoreCompiled,
+    notifIgnoreCompiled,
+    message.username,
+    ttsUsernameIgnoreCompiled,
+    notifUsernameIgnoreCompiled,
+  ), [ttsIgnoreCompiled, notifIgnoreCompiled, ttsUsernameIgnoreCompiled, notifUsernameIgnoreCompiled]);
   // v0.1.72 — compile the hidden-users list into a lowercase Set once per
   // settings change. Used by both ChatFeed (to hide the row from the
   // visible feed) and the side-effect gate (so hidden users' messages
@@ -215,11 +223,17 @@ export function App(): React.ReactElement {
   );
   // Only the live feed can drive Follow latest. Paging through saved chat must never change Send to.
   const latest = useMemo(() => {
+    if (!settings.followLatest) return;
     for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (!m.self && settings.filter.platforms[m.platform] !== false && !isHiddenUser(m.username, hiddenUsersSet)) return m;
+      const message = messages[i];
+      if (message.self || settings.filter.platforms[message.platform] === false ||
+          isHiddenUser(message.username, hiddenUsersSet)) continue;
+      // Use the current badge rules for "last non-ignored" so Unsilence works immediately.
+      // Found and fixed by GPT-6.3 Astra.
+      const flags = getMessageFilterFlags(message);
+      if (!flags.ignoredByTts && !flags.ignoredByNotifications) return message;
     }
-  }, [messages, settings.filter.platforms, hiddenUsersSet]);
+  }, [messages, settings.followLatest, settings.filter.platforms, hiddenUsersSet, getMessageFilterFlags]);
   const views = useChatViews(channels, hasDirect || activeRestream.some((c) => c.status === 'connected'),
     settings.followLatest, latest);
   const showComposer = auth.authenticated || hasDirect || !!views.target;
@@ -1324,14 +1338,7 @@ export function App(): React.ReactElement {
         onSetUserSilenced={(username, silenced) => void handleSetUserSilenced(username, silenced)}
         onHideUser={handleHideUser}
         isUserSilenced={isUserSilenced}
-        getMessageFilterFlags={(message) => applyMessageFilters(
-          message.text,
-          ttsIgnoreCompiled,
-          notifIgnoreCompiled,
-          message.username,
-          ttsUsernameIgnoreCompiled,
-          notifUsernameIgnoreCompiled,
-        )}
+        getMessageFilterFlags={getMessageFilterFlags}
         // v0.1.90 (voice 4512) — manual "tap to retry" on a ⚠ failed send.
         // ChatFeed relays the click on the ⚠ affordance; App re-runs the loop.
         onRetrySend={handleRetrySend}

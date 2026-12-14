@@ -47,7 +47,9 @@ Click **Reply** next to a message to send to its original channel. Direct Twitch
 
 Under **Send to**, click a platform to write there without changing the feed. When both routes are available, the platform button starts with Direct. Use the arrow for Restream or another account. Check the route and account below the buttons. Hover over an unavailable platform to see why.
 
-In **All**, turn on **Follow latest** to select the channel of the latest visible live viewer message. This setting starts off and is saved. Typing locks the channel until the draft is sent or cleared. Choosing a channel pauses following until you send or click **Resume**. Use **Reply** for a specific message. Loading older messages, your own posts and hidden messages never drive this selection.
+In **All**, turn on **Follow latest** to select the channel of the last live viewer message that passes your filters. If the message or username matches a text-to-speech or notification ignore rule, it stays visible and Follow latest skips it. If every live message is ignored, no channel is selected automatically.
+
+This setting starts off and is saved. Typing locks the channel until the draft is sent or cleared. Choosing a channel pauses following until you send or click **Resume**. Use **Reply** for a specific message. Loading older messages, your own posts and hidden messages never drive this selection.
 
 For an announcement, choose **All**, then **Broadcast**. Sending, switching views or starting a reply exits Broadcast. Broadcast sends through Restream and adds direct Twitch or Kick when Restream does not already cover that platform.
 

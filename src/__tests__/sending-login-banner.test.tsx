@@ -355,6 +355,58 @@ it('follows visible live viewer messages only, pins drafts and resumes after sen
   expect(input().target).toBeUndefined();
 });
 
+it('follows the last non-ignored viewer across consecutive content and username matches', async () => {
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  const input = () => renderer.root.findByType(ChatInputInline).props;
+  const feed = () => renderer.root.findByType(ChatFeed).props;
+  const settings = { ...DEFAULT_SETTINGS, followLatest: true, filters: {
+    tts: { ignoreRegex: ['^!song$'], ignoreUsernameRegex: ['^songbot$'] },
+    notifications: { ignoreRegex: ['^!uptime$'], ignoreUsernameRegex: ['^timebot$'] },
+  } };
+  act(() => api.pushSettings?.(settings));
+  const twitch: ChatMessage = { id: 'viewer', platform: 'twitch', username: 'Grace', text: 'hey', ts: 1,
+    target: { kind: 'direct', platform: 'twitch', channelId: '42' } };
+  const youtube: ChatMessage = { ...twitch, id: 'new', platform: 'youtube',
+    target: { kind: 'restream', platform: 'youtube', channelId: 'yt-2' } };
+  const receive = (row: ChatMessage) => act(() => api.onChat?.(row));
+  receive({ ...youtube, id: 'only', text: '!song' });
+  expect(input().target).toBeUndefined();
+  receive(twitch);
+  for (const match of [{ text: '!SONG' }, { text: '!uptime' }, { username: 'SongBot' }, { username: 'TimeBot' }]) {
+    receive({ ...youtube, ...match, id: match.text ?? match.username });
+    expect(input().target).toEqual(twitch.target);
+  }
+  expect(feed().messages).toHaveLength(6);
+  receive(youtube);
+  expect(input().target).toEqual(youtube.target);
+  expect(api.enqueueChatSend).not.toHaveBeenCalled();
+});
+
+it('rechecks current regex rules when they change without redirecting drafts or explicit replies', async () => {
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  const input = () => renderer.root.findByType(ChatInputInline).props;
+  const settings = { ...DEFAULT_SETTINGS, followLatest: true };
+  const silenced = setSilencedUser(settings, 'Grace', true);
+  const latest: ChatMessage = { id: 'latest', username: 'Grace', text: 'hello', ts: 2, platform: 'youtube',
+    target: { kind: 'restream', platform: 'youtube', channelId: 'yt-2' } };
+  const previous: ChatMessage = { ...latest, id: 'previous', username: 'Sam', ts: 1, ignoredByTts: true,
+    target: { kind: 'restream', platform: 'youtube', channelId: 'yt-1' } };
+  act(() => api.pushSettings?.(settings));
+  act(() => api.onChat?.(previous));
+  act(() => api.onChat?.(latest));
+  act(() => input().onDraftChange(true));
+  act(() => api.pushSettings?.(silenced));
+  expect(input().target).toEqual(latest.target);
+  act(() => input().onDraftChange(false));
+  expect(input().target).toEqual(previous.target);
+  act(() => renderer.root.findByType(ChatFeed).props.onReply(latest));
+  expect(input().target.replyTo.messageId).toBe('latest');
+  act(() => renderer.root.findByProps({ children: 'Cancel reply' }).props.onClick());
+  expect(input().target).toEqual(previous.target);
+  act(() => api.pushSettings?.(settings));
+  expect(input().target).toEqual(latest.target);
+});
+
 it('keeps an automatic draft on the original account through filters, disconnect, replacement and recovery', async () => {
   await act(async () => { renderer = TestRenderer.create(<App />); });
   const input = () => renderer.root.findByType(ChatInputInline).props;
