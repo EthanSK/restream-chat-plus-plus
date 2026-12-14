@@ -1,24 +1,29 @@
 import React, { useRef, useState } from 'react';
 import { channelKey, channelLabel, isChatTarget, offlineReason } from '../shared/chat-target';
-import { PLATFORM_LABELS, type ChatChannel, type ChatConnection, type ChatMessage, type ChatTarget, type Platform } from '../shared/types';
+import { PLATFORM_LABELS, type ChatChannel, type ChatConnection, type ChatMessage, type ChatTarget, type Platform, type Settings } from '../shared/types';
 
 type View = 'all' | Platform;
 type Selections = Partial<Record<View, ChatChannel>>;
 type Views = ReturnType<typeof useChatViews>;
 
 /** Keep reading, posting, and replying independent. Only the All composer can follow live chat. — GPT-6.3 Astra */
-export function useChatViews(channels: ChatChannel[], canBroadcast: boolean, followLatest: boolean, latest?: ChatMessage) {
+export function useChatViews(
+  channels: ChatChannel[], canBroadcast: boolean,
+  { followLatest, broadcastEnabled }: Pick<Settings, 'followLatest' | 'broadcastEnabled'>,
+  onBroadcast: (enabled: boolean) => void, latest?: ChatMessage,
+) {
   const [session, setSession] = useState(0);
   const [view, setView] = useState<View>('all');
   const [selections, setSelections] = useState<Selections>({});
   const [replies, setReplies] = useState<Partial<Record<View, ChatTarget>>>({});
-  const [broadcast, setBroadcast] = useState(false);
   const [autoDraft, setAutoDraft] = useState<ChatChannel>();
   const manualDrafts = useRef(new Set<string>());
   const [focusRequest, setFocusRequest] = useState(0);
   const available = channels.filter((c) => view === 'all' || c.platform === view);
   const single = view !== 'all' && available.length === 1 ? available[0] : undefined;
-  const broadcasting = view === 'all' && broadcast;
+  // Broadcast stays on until explicitly cancelled. A reply or platform tab
+  // temporarily takes priority and always has its own draft and destination.
+  const broadcasting = view === 'all' && broadcastEnabled === true && !replies.all;
   const following = !broadcasting && view === 'all' && followLatest && !selections.all && !replies.all;
   // Ethan's "last platform" means the exact incoming channel, never an arbitrary account on it.
   const automatic = following ? incomingChannel(latest) : undefined;
@@ -40,18 +45,16 @@ export function useChatViews(channels: ChatChannel[], canBroadcast: boolean, fol
     if (!selections.all || !manualDrafts.current.has(channelKey(selections.all))) select();
   };
   const toggleBroadcast = () => {
-    setBroadcast((enabled) => !enabled);
+    onBroadcast(!broadcastEnabled);
     focus();
   };
   const switchView = (next: View) => {
-    if (next !== view) setBroadcast(false);
     setView(next);
     focus();
   };
   const reply = (message: ChatMessage) => {
     const channel = incomingChannel(message);
     if (!channel || (view !== 'all' && view !== channel.platform)) return;
-    setBroadcast(false);
     setReplies((prev) => ({ ...prev, [view]: {
       ...channel, replyTo: { username: message.username, messageId: message.id },
     } }));
@@ -60,7 +63,7 @@ export function useChatViews(channels: ChatChannel[], canBroadcast: boolean, fol
   const endReply = () => {
     if (!target || target.kind === 'broadcast' || !target.replyTo) return;
     setReplies((prev) => ({ ...prev, [view]: undefined }));
-    if (!broadcasting && !selections[view] && !(view === 'all' && (followLatest || autoDraft))) {
+    if (!selections[view] && !(view === 'all' && (broadcastEnabled || followLatest || autoDraft))) {
       const channel = { ...target };
       delete channel.replyTo;
       select(channel);
@@ -78,7 +81,8 @@ export function useChatViews(channels: ChatChannel[], canBroadcast: boolean, fol
   };
   const afterSend = () => {
     if (target?.kind === 'broadcast') {
-      setBroadcast(false);
+      // Keep Broadcast selected for back-to-back sends. Leaving it here used to
+      // disable the input or silently restore a different channel. Found and fixed by GPT-6.3 Astra.
       focus();
     } else if (target?.replyTo) endReply();
     else if (editingAuto) setAutoDraft(undefined);
@@ -88,13 +92,12 @@ export function useChatViews(channels: ChatChannel[], canBroadcast: boolean, fol
     }
   };
   return {
-    view, switchView, target, connected, available, canBroadcast, select, reply, endReply, afterSend,
+    view, switchView, target, connected, available, select, reply, endReply, afterSend,
     startFollowing, toggleBroadcast, focusRequest, draftKey: editingAuto ? 'all:latest' : draftKey(view, target), selections, replies,
     followLatest, following, autoDraft, onDraftChange, session,
     reset: () => {
       setSession((n) => n + 1);
       manualDrafts.current.clear();
-      setBroadcast(false);
       setSelections({});
       setReplies({});
       setAutoDraft(undefined);
@@ -201,7 +204,7 @@ export function ChatRecipient({ views, connections, onFollowLatest }: {
             </span>
           );
         })}
-        {all && <button type="button" className="broadcast-choice" disabled={!views.canBroadcast}
+        {all && <button type="button" className="broadcast-choice"
           onClick={views.toggleBroadcast}>Broadcast</button>}
       </div>
       <div className="destination-detail">

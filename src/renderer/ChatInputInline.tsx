@@ -83,14 +83,15 @@ export function ChatInputInline({
     setDrafts((prev) => ({ ...prev, [draftKey]: value }));
   };
   const hasMessage = text.trim().length > 0 && text.trim() !== mention.trim();
+  const canType = connected || target?.kind === 'broadcast';
   const taRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     const input = taRef.current;
-    if (!input || !focusRequest || !connected) return;
+    if (!input || !focusRequest || !canType) return;
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
-  }, [focusRequest, connected]);
+  }, [focusRequest, canType]);
 
   // Auto-grow the textarea height as the user types (cap at 6 visible lines
   // ~= 144px). v0.1.34: bumped from 4 lines (96px) since the separate
@@ -138,8 +139,8 @@ export function ChatInputInline({
   //
   // Guards (avoid stealing focus in a way that would annoy the user):
   //   - No textarea mounted yet (`taRef.current` null, e.g. signed out) → skip.
-  //   - The textarea is disabled while disconnected → `.focus()` is a browser
-  //     no-op, so nothing to special-case there.
+  //   - A Broadcast draft stays editable through reconnects. Only sending
+  //     requires a connected destination. Found and fixed by GPT-6.3 Astra.
   //   - The user has an active (non-collapsed) text selection — e.g. they
   //     highlighted a chat message to copy it — → skip so we don't blow away
   //     their selection.
@@ -247,7 +248,7 @@ export function ChatInputInline({
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         rows={1}
-        disabled={!connected}
+        disabled={!canType}
         aria-label="Chat message"
       />
       <button

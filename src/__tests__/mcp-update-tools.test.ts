@@ -388,5 +388,6 @@ it('reads both connection routes and updates Follow latest through the live sett
   const bridge = buildBridge({ getRuntimeStatus: () => ({ connections, directConnections }) });
   expect(await call('list_connections', {}, bridge)).toEqual({ connections, directConnections });
   await call('set_follow_latest', { enabled: true }, bridge);
-  expect(await call('list_settings', {}, bridge)).toMatchObject({ followLatest: true });
+  await call('set_broadcast_enabled', { enabled: true }, bridge);
+  expect(await call('list_settings', {}, bridge)).toMatchObject({ followLatest: true, broadcastEnabled: true });
 });

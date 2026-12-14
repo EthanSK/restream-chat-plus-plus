@@ -224,6 +224,7 @@ export interface ConnectionState {
 
 export interface Settings {
   followLatest: boolean;
+  broadcastEnabled: boolean;
   tts: {
     enabled: boolean;
     /**
@@ -413,6 +414,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   followLatest: false,
+  broadcastEnabled: false,
   tts: {
     // v0.1.81 — `engine` removed. Speech is ALWAYS the native OS system voice
     // now (macOS `say` / Windows System.Speech / Linux spd-say|espeak); the

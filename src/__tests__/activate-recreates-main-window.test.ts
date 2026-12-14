@@ -110,6 +110,7 @@ describe("app.on('activate') — recreate main window when gone (v0.1.84)", () =
     browserWindowCtor.mockClear();
     appHandlers['activate']();
     expect(browserWindowCtor).toHaveBeenCalledTimes(1);
+    expect(browserWindowCtor.mock.calls[0][0].acceptFirstMouse).toBe(process.platform === 'darwin');
   });
 
   it('does NOT create a second main window on a follow-up activate (createMainWindow reassigned mainWindow)', async () => {

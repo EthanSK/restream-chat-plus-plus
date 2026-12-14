@@ -51,7 +51,9 @@ In **All**, turn on **Follow latest** to select the channel of the last live vie
 
 This setting starts off and is saved. Typing locks the channel until the draft is sent or cleared. Choosing a channel pauses following until you send or click **Resume**. Use **Reply** for a specific message. Loading older messages, your own posts and hidden messages never drive this selection.
 
-For an announcement, choose **All**, then **Broadcast**. Sending, switching views or starting a reply exits Broadcast. Broadcast sends through Restream and adds direct Twitch or Kick when Restream does not already cover that platform.
+Choose **All**, then **Broadcast** once to send several messages in a row. Each send clears the box and queues the message. Broadcast stays on in **All** until you click **Cancel broadcast**, even after restarting Chat++. Platform tabs and replies still send only to their own channel. Returning to **All** or finishing a reply brings Broadcast back. You can keep typing during a disconnect. When a channel reconnects, send the draft yourself.
+
+Broadcast sends through Restream and adds direct Twitch or Kick when Restream does not already cover that platform.
 
 ## Optional direct Twitch and Kick chat
 

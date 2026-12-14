@@ -577,6 +577,21 @@ const setFollowLatest: ToolDefinition = {
   },
 };
 
+const setBroadcastEnabled: ToolDefinition = {
+  name: 'set_broadcast_enabled',
+  description: 'Keep Broadcast on or off in All across restarts. Replies and platform tabs still use their own channel. Never sends a message.',
+  inputSchema: {
+    type: 'object',
+    properties: { enabled: { type: 'boolean' } },
+    required: ['enabled'],
+    additionalProperties: false,
+  },
+  handler: async (args, ctx) => {
+    const broadcastEnabled = requireBoolean(args, 'enabled');
+    return mutateSettingsVia(ctx, (s) => ({ ...s, broadcastEnabled }));
+  },
+};
+
 const setTtsEnabled: ToolDefinition = {
   name: 'set_tts_enabled',
   description: 'Enable / disable TTS read-aloud globally.',
@@ -1185,6 +1200,7 @@ export const TOOLS: ToolDefinition[] = [
   setTtsRate,
   setTtsPitch,
   setFollowLatest,
+  setBroadcastEnabled,
   setTtsEnabled,
   setNotificationsEnabled,
   setPlayNotificationSound,

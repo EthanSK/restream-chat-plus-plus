@@ -284,3 +284,13 @@ it('keeps Follow latest opt-in and changes only that setting', async () => {
   await call('set_follow_latest', { enabled: false });
   expect(loadSettings(storeFile)).toEqual(original);
 });
+
+it('keeps Broadcast off by default and accepts only an explicit boolean', async () => {
+  const original = loadSettings(storeFile);
+  expect(original.broadcastEnabled).toBe(false);
+  await call('set_broadcast_enabled', { enabled: true });
+  expect(loadSettings(storeFile)).toEqual({ ...original, broadcastEnabled: true });
+  await expect(call('set_broadcast_enabled', { enabled: 'false' })).rejects.toThrow();
+  await call('set_broadcast_enabled', { enabled: false });
+  expect(loadSettings(storeFile)).toEqual(original);
+});

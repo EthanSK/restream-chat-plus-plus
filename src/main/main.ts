@@ -476,6 +476,9 @@ async function createMainWindow() {
     minHeight: 420,
     title: 'Restream Chat++',
     backgroundColor: '#0d1117',
+    // Let the first click on Broadcast reach the chat window when another
+    // app is active. Electron otherwise uses it only to focus. Found and fixed by GPT-6.3 Astra.
+    acceptFirstMouse: process.platform === 'darwin',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

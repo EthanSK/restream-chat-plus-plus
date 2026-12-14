@@ -130,6 +130,13 @@ export function App(): React.ReactElement {
     null,
   );
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  // A saved Broadcast choice alone is not a signed-in session. Once open,
+  // keep the composer available if the last direct connection briefly drops.
+  const [sessionStarted, setSessionStarted] = useState(false);
+  useEffect(() => {
+    if (auth.authenticated || hasDirect) setSessionStarted(true);
+  }, [auth.authenticated, hasDirect]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -235,8 +242,9 @@ export function App(): React.ReactElement {
     }
   }, [messages, settings.followLatest, settings.filter.platforms, hiddenUsersSet, getMessageFilterFlags]);
   const views = useChatViews(channels, hasDirect || activeRestream.some((c) => c.status === 'connected'),
-    settings.followLatest, latest);
-  const showComposer = auth.authenticated || hasDirect || !!views.target;
+    settings, (broadcastEnabled) => void updateSettings({ ...settings, broadcastEnabled }), latest);
+  // Don't let a click during startup overwrite saved destinations with defaults.
+  const showComposer = settingsLoaded && (auth.authenticated || hasDirect || (sessionStarted && !!views.target));
   const showSendNotice = (text: string, needsLogin = false, clientId?: ChatMessage['id']): void => {
     // The id makes repeated identical failures visible as fresh state changes.
     // Without it, two consecutive `no-session-cookies` bails would set the
@@ -401,6 +409,7 @@ export function App(): React.ReactElement {
       const s = await rcpp.getSettings();
       if (!alive) return;
       setSettings(s);
+      setSettingsLoaded(true);
       // v0.1.81 — fetch the native OS voice list from main (cached there) for
       // the Settings dropdown. No renderer speech engine to construct anymore.
       // Best-effort: a failure leaves the dropdown on "System default" only.
@@ -998,6 +1007,7 @@ export function App(): React.ReactElement {
     // discriminator transitions signed_in → signed_out cleanly.
     applyAuthStatus(s);
     clearAllOptimisticSendTimeouts('sign-out');
+    setSessionStarted(hasDirect);
     setMessages([]);
     resetHistory();
     views.reset();

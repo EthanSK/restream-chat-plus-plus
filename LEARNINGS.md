@@ -1,5 +1,13 @@
 # Learnings
 
+## Consecutive broadcasts — 14 December 2026
+
+The queue accepted the first message, but the composer immediately left
+Broadcast. This disabled typing with no previous channel or sent the next
+message back to an earlier destination. Exercise the actual input with the
+view state and hold delivery pending across multiple sends. Keep drafts
+separate and require an explicit send even after reconnection.
+
 ## Follow latest and ignored messages — 14 December 2026
 
 An ignored message can still be visible. Use the same current text and username

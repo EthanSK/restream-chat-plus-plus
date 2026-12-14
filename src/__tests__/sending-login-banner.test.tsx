@@ -11,6 +11,9 @@ const api = vi.hoisted(() => ({
   onStatus: undefined as ((status: ChatSendStatus) => void) | undefined,
   onChat: undefined as ((message: ChatMessage) => void) | undefined,
   setSettings: vi.fn(),
+  getSettings: vi.fn<() => Promise<Settings>>(),
+  authStatus: vi.fn(),
+  direct: vi.fn(),
   pushSettings: undefined as ((settings: Settings) => void) | undefined,
   pushConnections: undefined as ((connections: ChatConnection[]) => void) | undefined,
   pushDirect: undefined as ((connections: DirectChatConnection[]) => void) | undefined,
@@ -24,14 +27,14 @@ vi.mock('../renderer/api', async () => {
   const { DEFAULT_SETTINGS } = await import('../shared/types');
   const noopSubscription = () => () => undefined;
   return { rcpp: {
-    authStatus: async () => ({ authenticated: true }),
-    getSettings: async () => DEFAULT_SETTINGS,
+    authStatus: api.authStatus.mockResolvedValue({ authenticated: true }),
+    getSettings: api.getSettings.mockResolvedValue(DEFAULT_SETTINGS),
     setSettings: api.setSettings,
     connectionState: async () => ({ status: 'connected' }),
     getConnections: async () => ['yt-1', 'yt-2'].map((connectionIdentifier) => ({
       connectionIdentifier, platform: 'youtube', status: 'connected', channelName: 'Channel',
     })),
-    getDirectChatConnections: async () => [{ provider: 'twitch', status: 'connected', accountId: '42' }], getUpdateStatus: async () => null,
+    getDirectChatConnections: api.direct.mockResolvedValue([{ provider: 'twitch', status: 'connected', accountId: '42' }]), getUpdateStatus: async () => null,
     onAuthStatus: noopSubscription, onConnectionState: noopSubscription,
     onConnections: (callback: (connections: ChatConnection[]) => void) => {
       api.pushConnections = callback;
@@ -64,7 +67,6 @@ vi.mock('../renderer/api', async () => {
 });
 vi.mock('../renderer/ChatSourcesBar', () => ({ ChatSourcesBar: () => null }));
 vi.mock('../renderer/ChatFeed', () => ({ ChatFeed: () => null }));
-vi.mock('../renderer/ChatInputInline', () => ({ ChatInputInline: () => null }));
 vi.mock('../renderer/SettingsDrawer', () => ({ SettingsDrawer: () => null }));
 vi.mock('../renderer/UpdateBanner', () => ({ UpdateBanner: () => null }));
 vi.mock('../renderer/ViewerCount', () => ({ ViewerCount: () => null }));
@@ -279,7 +281,117 @@ it('requires a selection, locks a reply through manual retry and makes broadcast
   expect(api.enqueueChatSend.mock.calls[1][0]).toEqual(queued);
   act(() => input().onSend('announcement'));
   expect(api.enqueueChatSend.mock.calls[2][0].target).toEqual({ kind: 'broadcast' });
+  expect(input().target).toEqual({ kind: 'broadcast' });
+  act(() => renderer.root.findByProps({ children: 'Cancel broadcast' }).props.onClick());
   expect(input().target).toEqual(channel);
+});
+
+it('keeps Broadcast writable after one click and queues Enter and button sends before delivery', async () => {
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  const input = () => renderer.root.findByType('textarea').props;
+  const send = () => renderer.root.findByProps({ 'aria-label': 'Broadcast to all channels' }).props;
+  const type = (value: string) => act(() => input().onChange({ target: { value } }));
+  const enter = () => act(() => input().onKeyDown({ key: 'Enter', preventDefault: vi.fn() }));
+  chooseDestination('broadcast');
+  expect(input().disabled).toBe(false);
+  expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  type('one');
+  enter();
+  expect(input().value).toBe('');
+  expect(input().disabled).toBe(false);
+  const { clientId } = api.enqueueChatSend.mock.calls[0][0];
+  act(() => api.onStatus?.({ clientId, status: 'pending' }));
+  type('two');
+  expect(send().disabled).toBe(false);
+  act(() => send().onClick());
+  type('three');
+  act(() => api.onStatus?.({ clientId, status: 'retrying', attempt: 2, maxAttempts: 5 }));
+  expect(input().value).toBe('three');
+  enter();
+  const queued = api.enqueueChatSend.mock.calls.map(([payload]) => payload);
+  expect(queued.map(({ text }) => text)).toEqual(['one', 'two', 'three']);
+  expect(new Set(queued.map(({ clientId }) => clientId)).size).toBe(3);
+  for (const payload of queued) expect(payload.target).toEqual({ kind: 'broadcast' });
+  expect(input().disabled).toBe(false);
+  expect(input().value).toBe('');
+  act(() => renderer.root.findByProps({ children: 'Cancel broadcast' }).props.onClick());
+  expect(renderer.root.findByType(ChatInputInline).props.target).toBeUndefined();
+});
+
+it('keeps the Broadcast draft editable through reconnect and isolates it from replies and Follow latest', async () => {
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  const input = () => renderer.root.findByType('textarea').props;
+  const target = () => renderer.root.findByType(ChatInputInline).props.target;
+  const viewer: ChatMessage = { id: 'm', platform: 'twitch', username: 'Grace', text: 'hi', ts: 1,
+    target: { kind: 'direct', platform: 'twitch', channelId: '42' } };
+  act(() => api.pushSettings?.({ ...DEFAULT_SETTINGS, followLatest: true }));
+  act(() => api.pushConnections?.([]));
+  act(() => api.pushDirect?.([]));
+  expect(renderer.root.findByProps({ className: 'broadcast-choice' }).props.disabled).toBeFalsy();
+  chooseDestination('broadcast');
+  expect(input().disabled).toBe(false);
+  act(() => input().onChange({ target: { value: 'still typing' } }));
+  act(() => input().onKeyDown({ key: 'Enter', preventDefault: vi.fn() }));
+  expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  expect(renderer.root.findByProps({ 'aria-label': 'Broadcast to all channels' }).props.disabled).toBe(true);
+  act(() => api.pushDirect?.([{ provider: 'twitch', accountId: '42', status: 'connected' }]));
+  act(() => api.onChat?.(viewer));
+  expect(input().value).toBe('still typing');
+  expect(target()).toEqual({ kind: 'broadcast' });
+  expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  act(() => renderer.root.findByType(ChatFeed).props.onReply(viewer));
+  expect(input().value).toBe('');
+  expect(target().replyTo.messageId).toBe(viewer.id);
+  act(() => renderer.root.findByProps({ children: 'Cancel reply' }).props.onClick());
+  expect(target()).toEqual({ kind: 'broadcast' });
+  expect(input().value).toBe('still typing');
+  expect(renderer.root.findByProps({ 'aria-label': 'Broadcast to all channels' }).props.disabled).toBe(false);
+  act(() => renderer.root.findByProps({ children: 'Cancel broadcast' }).props.onClick());
+  expect(target()).toEqual(viewer.target);
+  expect(input().value).toBe('');
+});
+
+it('does not show a saved Broadcast before sign-in and keeps typing available during a direct reconnect', async () => {
+  api.authStatus.mockResolvedValueOnce({ authenticated: false });
+  api.direct.mockResolvedValueOnce([]);
+  api.getSettings.mockResolvedValueOnce({ ...DEFAULT_SETTINGS, broadcastEnabled: true });
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  expect(renderer.root.findAllByType('textarea')).toHaveLength(0);
+  act(() => api.pushDirect?.([{ provider: 'twitch', accountId: '42', status: 'connected' }]));
+  const input = () => renderer.root.findByType('textarea').props;
+  act(() => input().onChange({ target: { value: 'waiting' } }));
+  act(() => api.pushDirect?.([]));
+  expect(input().disabled).toBe(false);
+  expect(input().value).toBe('waiting');
+  expect(api.enqueueChatSend).not.toHaveBeenCalled();
+});
+
+it('remembers Broadcast across clear and reload until cancelled, including after a single-channel reply', async () => {
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  const input = () => renderer.root.findByType(ChatInputInline).props;
+  const saved = { ...DEFAULT_SETTINGS, broadcastEnabled: true };
+  chooseDestination('broadcast');
+  expect(api.setSettings).toHaveBeenCalledWith(saved);
+  act(() => api.onClear?.());
+  expect(input().target).toEqual({ kind: 'broadcast' });
+  act(() => renderer.unmount());
+  api.getSettings.mockResolvedValueOnce(saved);
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  expect(input().target).toEqual({ kind: 'broadcast' });
+  expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  const target = { kind: 'direct', platform: 'twitch', channelId: '42' };
+  act(() => renderer.root.findByType(ChatFeed).props.onReply({
+    id: 't1', platform: 'twitch', username: 'Sam', target, text: 'hello', ts: 1,
+  }));
+  act(() => input().onSend('reply'));
+  expect(api.enqueueChatSend.mock.calls[0][0].target).toEqual({ ...target, replyTo: { messageId: 't1', username: 'Sam' } });
+  expect(input().target).toEqual({ kind: 'broadcast' });
+  act(() => renderer.root.findByProps({ children: 'Cancel broadcast' }).props.onClick());
+  expect(api.setSettings).toHaveBeenLastCalledWith(DEFAULT_SETTINGS);
+  expect(input().target).toBeUndefined();
+  act(() => renderer.unmount());
+  await act(async () => { renderer = TestRenderer.create(<App />); });
+  expect(input().target).toBeUndefined();
 });
 
 it('keeps the reply in its view, filters locally and never picks one of two same-platform channels', async () => {
@@ -440,7 +552,7 @@ it('keeps an automatic draft on the original account through filters, disconnect
   expect(input().target).toEqual(next.target);
 });
 
-it('keeps All visible after a one-click direct selection and disarms Broadcast on view change', async () => {
+it('keeps Broadcast in All while a platform tab uses only its own destination', async () => {
   await act(async () => { renderer = TestRenderer.create(<App />); });
   const input = () => renderer.root.findByType(ChatInputInline).props;
   const tabs = () => renderer.root.findByProps({ 'aria-label': 'Chat views' }).findAllByType('button');
@@ -450,7 +562,10 @@ it('keeps All visible after a one-click direct selection and disarms Broadcast o
   chooseDestination('broadcast');
   expect(input().target.kind).toBe('broadcast');
   act(() => tabs()[1].props.onClick());
+  expect(input().target).toMatchObject({ kind: 'direct', platform: 'twitch', channelId: '42' });
   act(() => tabs()[0].props.onClick());
+  expect(input().target.kind).toBe('broadcast');
+  act(() => renderer.root.findByProps({ children: 'Cancel broadcast' }).props.onClick());
   expect(input().target.kind).toBe('direct');
   expect(api.enqueueChatSend).not.toHaveBeenCalled();
 });
