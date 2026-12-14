@@ -20,7 +20,9 @@ function message(index: number): ChatMessage {
   };
 }
 
-it('restores a bounded feed across app restarts and pages backward in arrival order', () => {
+// Keep all 1,025 real SQLite commits. On hosted disks these alone can outlast
+// Vitest's five-second default. Found and fixed by GPT-6.3 Astra.
+it('restores a bounded feed across app restarts and pages backward in arrival order', { timeout: 20_000 }, () => {
   const directory = mkdtempSync(join(tmpdir(), 'rcpp-chat-history-'));
   const filename = join(directory, 'chat.sqlite');
   let history = new ChatHistory(filename);
