@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { channelKey, channelLabel, isChatTarget, offlineReason } from '../shared/chat-target';
+import { channelKey, channelLabel, isChatTarget, offlineReason, restreamChannel } from '../shared/chat-target';
 import { PLATFORM_LABELS, type ChatChannel, type ChatConnection, type ChatMessage, type ChatTarget, type Platform, type Settings } from '../shared/types';
 
 type View = 'all' | Platform;
@@ -10,7 +10,7 @@ type Views = ReturnType<typeof useChatViews>;
 export function useChatViews(
   channels: ChatChannel[], canBroadcast: boolean,
   { followLatest, broadcastEnabled }: Pick<Settings, 'followLatest' | 'broadcastEnabled'>,
-  onBroadcast: (enabled: boolean) => void, latest?: ChatMessage,
+  onBroadcast: (enabled: boolean) => void, latest: ChatMessage | undefined, connections: ChatConnection[],
 ) {
   const [session, setSession] = useState(0);
   const [view, setView] = useState<View>('all');
@@ -25,8 +25,7 @@ export function useChatViews(
   // temporarily takes priority and always has its own draft and destination.
   const broadcasting = view === 'all' && broadcastEnabled === true && !replies.all;
   const following = !broadcasting && view === 'all' && followLatest && !selections.all && !replies.all;
-  // Ethan's "last platform" means the exact incoming channel, never an arbitrary account on it.
-  const automatic = following ? incomingChannel(latest) : undefined;
+  const automatic = following && !autoDraft ? followLatestChannel(latest, connections) : undefined;
   const destination = selections[view] ?? (view === 'all' ? autoDraft ?? automatic : single);
   const target: ChatTarget | undefined = broadcasting ? { kind: 'broadcast' } : replies[view] ?? destination;
   const connected = target?.kind === 'broadcast' ? canBroadcast
@@ -218,6 +217,16 @@ export function ChatRecipient({ views, connections, onFollowLatest }: {
       </div>
     </div>
   );
+}
+
+/** Only an empty Follow latest composer can move to a new stream. Replies still use incomingChannel. — GPT-6.3 Astra */
+function followLatestChannel(message: ChatMessage | undefined, connections: ChatConnection[]): ChatChannel | undefined {
+  const original = incomingChannel(message);
+  if (original?.kind !== 'restream' || !message?.followKey) return original;
+  const live = connections.filter((c) => c.status === 'connected' && c.platform === original.platform);
+  if (live.some((c) => c.connectionIdentifier === original.channelId)) return original;
+  const matches = live.filter((c) => c.followKey === message.followKey);
+  return matches.length === 1 ? restreamChannel(matches[0]) : original;
 }
 
 function incomingChannel(message?: ChatMessage): ChatChannel | undefined {

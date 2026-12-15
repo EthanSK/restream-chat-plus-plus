@@ -467,6 +467,95 @@ it('follows visible live viewer messages only, pins drafts and resumes after sen
   expect(input().target).toBeUndefined();
 });
 
+describe('Follow latest across live events', () => {
+  const old: ChatConnection = {
+    connectionIdentifier: 'yt-1', connectionUuid: 'old', platform: 'youtube', eventSourceId: 13,
+    channelName: 'Channel', followKey: 'account-A', status: 'connected', updatedAt: 1,
+  };
+  const current = { ...old, connectionIdentifier: 'yt-2', connectionUuid: 'new' };
+  const row: ChatMessage = {
+    id: 'viewer', username: 'Grace', platform: 'youtube', text: 'hello', ts: 1,
+    target: { kind: 'restream', platform: 'youtube', channelId: 'yt-1', name: 'Channel' },
+    followKey: old.followKey,
+  };
+  const input = () => renderer.root.findByType(ChatInputInline).props;
+  const field = () => renderer.root.findByType('textarea').props;
+  const update = (...connections: ChatConnection[]) => act(() => api.pushConnections?.(connections));
+  const type = (value: string) => act(() => field().onChange({ target: { value } }));
+  const enter = () => act(() => field().onKeyDown({ key: 'Enter', preventDefault: vi.fn() }));
+  async function openChat() {
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+    act(() => api.pushSettings?.({ ...DEFAULT_SETTINGS, followLatest: true }));
+    update(old);
+    act(() => api.onChat?.(row));
+    expect(input().connected).toBe(true);
+  }
+
+  it('recovers before the next viewer message and only sends to the new event on explicit Enter', async () => {
+    await openChat();
+    update();
+    expect(input().connected).toBe(false);
+    update({ ...old, status: 'error', reason: 'youtube_livechat_ended' }, { ...current, status: 'connecting' });
+    expect(input().connected).toBe(false);
+    for (let i = 0; i < 4; i++) {
+      update();
+      update(current, { ...old, connectionIdentifier: 'other', followKey: 'account-B' });
+      expect(input().target.channelId).toBe('yt-2');
+      expect(field().disabled).toBe(false);
+    }
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+    type('today');
+    enter();
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(1);
+    expect(api.enqueueChatSend.mock.calls[0][0].target).toEqual({ ...row.target, channelId: 'yt-2' });
+  });
+
+  it('requires a unique verified match on the same platform and prefers an exact live route', async () => {
+    await openChat();
+    update({ ...current, followKey: 'account-B' });
+    expect(input().connected).toBe(false);
+    update({ ...current, platform: 'x' });
+    expect(input().connected).toBe(false);
+    update({ ...current, followKey: undefined });
+    expect(input().connected).toBe(false);
+    update(current, { ...current, connectionIdentifier: 'also-live' });
+    expect(input().connected).toBe(false);
+    update(current, old);
+    expect(input().target.channelId).toBe('yt-1');
+    act(() => api.onChat?.({ ...row, id: 'legacy', followKey: undefined }));
+    update(current);
+    expect(input().connected).toBe(false);
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps a locked draft editable and respects explicit replies, manual channels and Broadcast', async () => {
+    await openChat();
+    type('yesterday');
+    update(current);
+    expect(input().target.channelId).toBe('yt-1');
+    expect(field().disabled).toBe(false);
+    expect(field().value).toBe('yesterday');
+    enter();
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+    type('');
+    expect(input().target.channelId).toBe('yt-2');
+    act(() => renderer.root.findByType(ChatFeed).props.onReply(row));
+    expect(input().target.channelId).toBe('yt-1');
+    expect(input().connected).toBe(false);
+    act(() => renderer.root.findByProps({ children: 'Cancel reply' }).props.onClick());
+    expect(input().target.channelId).toBe('yt-2');
+    update(old, current);
+    chooseDestination('restream:youtube:yt-1');
+    update(current);
+    expect(input().connected).toBe(false);
+    chooseDestination('broadcast');
+    update();
+    update(current);
+    expect(input().target).toEqual({ kind: 'broadcast' });
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  });
+});
+
 it('follows the last non-ignored viewer across consecutive content and username matches', async () => {
   await act(async () => { renderer = TestRenderer.create(<App />); });
   const input = () => renderer.root.findByType(ChatInputInline).props;

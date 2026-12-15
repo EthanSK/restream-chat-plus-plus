@@ -74,6 +74,8 @@ export interface ChatMessage {
   /** Identifies the transport so the main process can drop only cross-source duplicates. */
   source?: 'restream' | 'twitch-direct' | 'kick-direct';
   target?: ChatTarget;
+  /** Live-only account identity for Follow latest. Never a reply or send destination. — GPT-6.3 Astra */
+  followKey?: string;
   /** Local receive order, used to page back from the oldest live row. */
   historySequence?: number;
   raw?: unknown;
@@ -176,6 +178,8 @@ export const MAX_CHAT_MESSAGES = 1_000;
  */
 export interface ChatConnection {
   connectionIdentifier: string;
+  /** Stable across events on a verified Restream channel. — GPT-6.3 Astra */
+  followKey?: string;
   connectionUuid: string;
   eventSourceId: number;
   platform: Platform;

@@ -778,6 +778,7 @@ export class ChatClient extends EventEmitter {
               (channel.platform !== 'facebook' || type === 13 || type === 14)) {
             result.message.platform = channel.platform;
             result.message.target = restreamChannel(channel);
+            if (channel.followKey) result.message.followKey = channel.followKey;
           }
           this.emit('message', result.message);
         }
@@ -1198,6 +1199,7 @@ export class ChatClient extends EventEmitter {
       connectionUuid: String(p.connectionUuid ?? ''),
       eventSourceId: Number(p.eventSourceId ?? 0),
       platform: platformFromEventSourceId(p.eventSourceId, connectionIdentifier),
+      followKey: eventChannelKey(p),
       status: p.status === 'connected' || p.status === 'error' || p.status === 'connecting'
         ? p.status
         : 'connecting',
@@ -1775,6 +1777,21 @@ function platformFromEventSourceId(
   return 'unknown';
 }
 
+/** Restream's connectionIdentifier changes with the broadcast. Match both accounts and the configured destination. — GPT-6.3 Astra */
+function eventChannelKey({ eventSourceId, userId, target }: Record<string, unknown>): string | undefined {
+  if (eventSourceId !== 13 && eventSourceId !== 28 && eventSourceId !== 20) return;
+  if (!target || typeof target !== 'object') return;
+  const { websiteChannelId, owner, page, event, liveVideo } = target as Record<string, unknown>;
+  const account = eventSourceId === 20 ? page : owner;
+  const broadcast = eventSourceId === 20 ? liveVideo : event;
+  if (!account || typeof account !== 'object' || !('id' in account) ||
+      !broadcast || typeof broadcast !== 'object' || !('id' in broadcast)) return;
+  const validId = (id: unknown) => typeof id === 'string' ? !!id.trim() :
+    typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
+  if (![userId, websiteChannelId, account.id, broadcast.id].every(validId)) return;
+  return JSON.stringify([eventSourceId, userId, websiteChannelId, account.id]);
+}
+
 function extractChannelName(target: unknown): string | undefined {
   if (!target || typeof target !== 'object') return undefined;
   const t = target as Record<string, any>;
@@ -1824,6 +1841,7 @@ function extractUrl(target: unknown): string | undefined {
 function connectionsEqual(a: ChatConnection, b: ChatConnection): boolean {
   return (
     a.connectionUuid === b.connectionUuid &&
+    a.followKey === b.followKey &&
     a.status === b.status &&
     a.reason === b.reason &&
     a.channelName === b.channelName &&

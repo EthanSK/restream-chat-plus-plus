@@ -83,7 +83,8 @@ export function ChatInputInline({
     setDrafts((prev) => ({ ...prev, [draftKey]: value }));
   };
   const hasMessage = text.trim().length > 0 && text.trim() !== mention.trim();
-  const canType = connected || target?.kind === 'broadcast';
+  // Let a viewer draft be cleared to unlock Follow latest even if the old stream ended. — GPT-6.3 Astra
+  const canType = connected || target?.kind === 'broadcast' || (!!target && !!drafts[draftKey]);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {

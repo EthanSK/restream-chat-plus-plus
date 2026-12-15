@@ -242,7 +242,7 @@ export function App(): React.ReactElement {
     }
   }, [messages, settings.followLatest, settings.filter.platforms, hiddenUsersSet, getMessageFilterFlags]);
   const views = useChatViews(channels, hasDirect || activeRestream.some((c) => c.status === 'connected'),
-    settings, (broadcastEnabled) => void updateSettings({ ...settings, broadcastEnabled }), latest);
+    settings, (broadcastEnabled) => void updateSettings({ ...settings, broadcastEnabled }), latest, activeRestream);
   // Don't let a click during startup overwrite saved destinations with defaults.
   const showComposer = settingsLoaded && (auth.authenticated || hasDirect || (sessionStarted && !!views.target));
   const showSendNotice = (text: string, needsLogin = false, clientId?: ChatMessage['id']): void => {

@@ -1,5 +1,15 @@
 # Learnings
 
+## Follow latest across streams — 15 December 2026
+
+Restream can report a healthy connection while the last viewer message still
+points to an ended YouTube live chat. Each stream has its own connection ID.
+On a new connection list, match the Restream user, configured channel and
+platform owner or page, even if no new message has arrived. Only an empty
+automatic selection may move to a single verified match. Keep the original
+message route for Reply and the queue. Do not use a display name, jump to the
+only account on the platform or reconnect the socket to fix selection.
+
 ## Consecutive broadcasts — 14 December 2026
 
 The queue accepted the first message, but the composer immediately left
