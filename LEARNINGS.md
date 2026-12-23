@@ -1,5 +1,16 @@
 # Learnings
 
+## Follow latest after a separate send — 23 December 2026
+
+The feed can show a confirmed YouTube send while the input shows the same
+text on a disconnected stream. Compare the confirmed route with the locked
+route before retrying. An independent Reply or manual send used to reveal
+an old automatic draft again. Preserve the text by its own input key, keep
+the original channel identity from the first edit and open an empty slot
+for the verified replacement. Check a focused input, explicit restoration,
+two rollovers and identical text in different drafts. Never deduplicate by
+text or point a previous draft at a new stream.
+
 ## Follow latest across streams — 15 December 2026
 
 Restream can report a healthy connection while the last viewer message still

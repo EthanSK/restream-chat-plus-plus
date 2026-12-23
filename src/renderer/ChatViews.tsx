@@ -1,10 +1,12 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { channelKey, channelLabel, isChatTarget, offlineReason, restreamChannel } from '../shared/chat-target';
 import { PLATFORM_LABELS, type ChatChannel, type ChatConnection, type ChatMessage, type ChatTarget, type Platform, type Settings } from '../shared/types';
 
 type View = 'all' | Platform;
 type Selections = Partial<Record<View, ChatChannel>>;
 type Views = ReturnType<typeof useChatViews>;
+type FollowDraft = { channel: ChatChannel; key: string; followKey?: string };
+type FollowDrafts = { active?: FollowDraft; previous: FollowDraft[]; next: number };
 
 /** Keep reading, posting, and replying independent. Only the All composer can follow live chat. — GPT-6.3 Astra */
 export function useChatViews(
@@ -16,7 +18,10 @@ export function useChatViews(
   const [view, setView] = useState<View>('all');
   const [selections, setSelections] = useState<Selections>({});
   const [replies, setReplies] = useState<Partial<Record<View, ChatTarget>>>({});
-  const [autoDraft, setAutoDraft] = useState<ChatChannel>();
+  const [drafts, setDrafts] = useState<FollowDrafts>({ previous: [], next: 0 });
+  const autoDraft = drafts.active?.channel;
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const freshKey = `all:latest:${drafts.next}`;
   const manualDrafts = useRef(new Set<string>());
   const [focusRequest, setFocusRequest] = useState(0);
   const available = channels.filter((c) => view === 'all' || c.platform === view);
@@ -25,12 +30,31 @@ export function useChatViews(
   // temporarily takes priority and always has its own draft and destination.
   const broadcasting = view === 'all' && broadcastEnabled === true && !replies.all;
   const following = !broadcasting && view === 'all' && followLatest && !selections.all && !replies.all;
-  const automatic = following && !autoDraft ? followLatestChannel(latest, connections) : undefined;
+  const automatic = followLatest ? followLatestChannel(latest, connections) : undefined;
   const destination = selections[view] ?? (view === 'all' ? autoDraft ?? automatic : single);
   const target: ChatTarget | undefined = broadcasting ? { kind: 'broadcast' } : replies[view] ?? destination;
   const connected = target?.kind === 'broadcast' ? canBroadcast
     : !!target && available.some((c) => channelKey(c) === channelKey(target));
   const focus = () => setFocusRequest((n) => n + 1);
+  const live = drafts.active && replacementChannel(drafts.active.channel, drafts.active.followKey, connections);
+  const verifiedSwitch = !!live && !!automatic && channelKey(live) === channelKey(automatic);
+  const canResume = following && !!autoDraft && !connected && !!automatic &&
+    available.some((c) => channelKey(c) === channelKey(automatic));
+  const resume = () => {
+    setDrafts(setAside);
+    focus();
+  };
+  const restore = (draft: FollowDraft) => {
+    setDrafts((prev) => ({ ...prev, active: draft, previous: prev.previous.filter((d) => d !== draft) }));
+    focus();
+  };
+  useEffect(() => {
+    // A fresh viewer on the verified replacement can free an idle composer. Never
+    // split a message as it is typed or hide a deliberately reopened draft.
+    // Found and fixed by GPT-6.3 Astra.
+    if (following && verifiedSwitch && drafts.active?.key === freshKey && !inputRef.current?.matches(':focus') &&
+        live?.channelId === incomingChannel(latest)?.channelId) setDrafts(setAside);
+  }, [following, verifiedSwitch, drafts.active, freshKey, live?.channelId, latest]);
   const select = (next?: ChatChannel) => {
     if (view === 'all' && next && autoDraft && channelKey(autoDraft) === channelKey(next)) {
       // Reopen the existing draft on this channel, including after a manual detour.
@@ -72,19 +96,28 @@ export function useChatViews(
   const onDraftChange = (hasText: boolean) => {
     if (!target || target.kind === 'broadcast' || target.replyTo) return;
     // Bind on the first edit, including IME composition. A disconnect must never redirect a draft.
-    if (editingAuto) setAutoDraft(hasText ? target : undefined);
-    else if (view === 'all') {
+    if (editingAuto) {
+      if (hasText && drafts.active) return;
+      const followKey = target.kind === 'restream' ? connections.find((c) =>
+        c.platform === target.platform && c.connectionIdentifier === target.channelId && c.status === 'connected')?.followKey : undefined;
+      if (!hasText && drafts.active?.key !== freshKey) focus();
+      setDrafts((prev) => ({ ...prev, active: hasText ? { channel: target, key: freshKey, followKey } : undefined }));
+    } else if (view === 'all') {
       if (hasText) manualDrafts.current.add(channelKey(target));
       else manualDrafts.current.delete(channelKey(target));
     } else if (hasText && !selections[view]) setSelections((prev) => ({ ...prev, [view]: target }));
   };
   const afterSend = () => {
+    // Sending via Reply or a platform button used to bring back yesterday's
+    // disconnected Follow latest draft. Found and fixed by GPT-6.3 Astra.
+    if (view === 'all' && !editingAuto && target && target.kind !== 'broadcast' && verifiedSwitch &&
+        live && channelKey(target) === channelKey(live)) setDrafts(setAside);
     if (target?.kind === 'broadcast') {
       // Keep Broadcast selected for back-to-back sends. Leaving it here used to
       // disable the input or silently restore a different channel. Found and fixed by GPT-6.3 Astra.
       focus();
     } else if (target?.replyTo) endReply();
-    else if (editingAuto) setAutoDraft(undefined);
+    else if (editingAuto) setDrafts((prev) => ({ ...prev, active: undefined }));
     else if (view === 'all' && target) {
       manualDrafts.current.delete(channelKey(target));
       if (followLatest) select();
@@ -92,14 +125,16 @@ export function useChatViews(
   };
   return {
     view, switchView, target, connected, available, select, reply, endReply, afterSend,
-    startFollowing, toggleBroadcast, focusRequest, draftKey: editingAuto ? 'all:latest' : draftKey(view, target), selections, replies,
+    startFollowing, toggleBroadcast, focusRequest, selections, replies,
+    draftKey: editingAuto ? drafts.active?.key ?? freshKey : draftKey(view, target),
+    inputRef, canResume, resume, restore, previous: drafts.previous,
     followLatest, following, autoDraft, onDraftChange, session,
     reset: () => {
       setSession((n) => n + 1);
       manualDrafts.current.clear();
       setSelections({});
       setReplies({});
-      setAutoDraft(undefined);
+      setDrafts({ previous: [], next: 0 });
       setView('all');
     },
   };
@@ -213,20 +248,41 @@ export function ChatRecipient({ views, connections, onFollowLatest }: {
           {channel ? describe(channel) + status : following ? 'Waiting for a viewer message' : 'Choose a channel'}
           {following && views.autoDraft && ' · Channel locked'}
         </span>
-        {all && followLatest && !following && <button type="button" onClick={() => select()}>Resume</button>}
+        {all && followLatest && (!following || views.canResume) &&
+          <button type="button" onClick={following ? views.resume : () => select()}>Resume</button>}
+        {following && !views.autoDraft && views.previous.length === 1 &&
+          <button type="button" onClick={() => views.restore(views.previous[0])}>Previous draft</button>}
+        {following && !views.autoDraft && views.previous.length > 1 &&
+          <select aria-label="Previous drafts" value="" onChange={(event) => {
+            const draft = views.previous.find((d) => d.key === event.target.value);
+            if (draft) views.restore(draft);
+          }}>
+            <option disabled value="">Previous drafts</option>
+            {views.previous.map((d) => <option key={d.key} value={d.key}>{channelLabel(d.channel)} · {d.channel.channelId}</option>)}
+          </select>}
       </div>
     </div>
   );
 }
 
-/** Only an empty Follow latest composer can move to a new stream. Replies still use incomingChannel. — GPT-6.3 Astra */
+/** Resolve the live destination for an empty composer. Replies still use incomingChannel. — GPT-6.3 Astra */
 function followLatestChannel(message: ChatMessage | undefined, connections: ChatConnection[]): ChatChannel | undefined {
   const original = incomingChannel(message);
-  if (original?.kind !== 'restream' || !message?.followKey) return original;
+  return original && (replacementChannel(original, message?.followKey, connections) ?? original);
+}
+
+function replacementChannel(original: ChatChannel, followKey: string | undefined, connections: ChatConnection[]) {
+  if (original.kind !== 'restream' || !followKey) return;
   const live = connections.filter((c) => c.status === 'connected' && c.platform === original.platform);
-  if (live.some((c) => c.connectionIdentifier === original.channelId)) return original;
-  const matches = live.filter((c) => c.followKey === message.followKey);
-  return matches.length === 1 ? restreamChannel(matches[0]) : original;
+  if (live.some((c) => c.connectionIdentifier === original.channelId)) return;
+  const matches = live.filter((c) => c.followKey === followKey);
+  return matches.length === 1 ? restreamChannel(matches[0]) : undefined;
+}
+
+/** ChatInputInline keeps the text under its original key. Only a fresh slot follows live chat. — GPT-6.3 Astra */
+function setAside(drafts: FollowDrafts): FollowDrafts {
+  if (!drafts.active) return drafts;
+  return { previous: [drafts.active, ...drafts.previous], next: drafts.next + 1 };
 }
 
 function incomingChannel(message?: ChatMessage): ChatChannel | undefined {

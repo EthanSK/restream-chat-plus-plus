@@ -1361,6 +1361,7 @@ export function App(): React.ReactElement {
       <ChatInputInline
         key={views.session}
         onDraftChange={views.onDraftChange}
+        inputRef={views.inputRef}
         following={views.following}
         authenticated={showComposer}
         connected={views.connected}

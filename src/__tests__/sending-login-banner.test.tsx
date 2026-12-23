@@ -491,6 +491,113 @@ describe('Follow latest across live events', () => {
     expect(input().connected).toBe(true);
   }
 
+  const viewer: ChatMessage = { ...row, id: 'new-viewer',
+    target: { kind: 'restream', platform: 'youtube', channelId: 'yt-2', name: 'Channel' } };
+  const click = (label: string) => act(() => renderer.root.findByProps({ children: label }).props.onClick());
+  const receive = (message: ChatMessage) => act(() => api.onChat?.(message));
+
+  it('sets an old draft aside when a viewer chats on the verified next stream', async () => {
+    await openChat();
+    type('yesterday');
+    update(current);
+    receive(viewer);
+    expect(input().target).toEqual(viewer.target);
+    expect(field().value).toBe('');
+    enter();
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+    type('today');
+    enter();
+    expect(field().value).toBe('');
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(1);
+    expect(api.enqueueChatSend.mock.calls[0][0].target).toEqual(viewer.target);
+    click('Previous draft');
+    expect(field().value).toBe('yesterday');
+    expect(input().connected).toBe(false);
+    receive({ ...viewer, id: 'another' });
+    expect(field().value).toBe('yesterday');
+    enter();
+    click('Resume');
+    expect(input().target).toEqual(viewer.target);
+    expect(field().value).toBe('');
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(1);
+    click('Previous draft');
+    type('');
+    expect(renderer.root.findAllByProps({ children: 'Previous draft' })).toHaveLength(0);
+  });
+
+  it.each(['reply', 'manual'])('returns to live chat after a %s send without reviving identical old text', async (mode) => {
+    await openChat();
+    type('yh');
+    update(current);
+    if (mode === 'reply') act(() => renderer.root.findByType(ChatFeed).props.onReply(viewer));
+    else act(() => renderer.root.findByProps({ 'aria-label': 'YouTube · Restream · Channel' }).props.onClick());
+    type('yh');
+    enter();
+    expect(input().connected).toBe(true);
+    expect(input().target).toEqual(viewer.target);
+    expect(field().value).toBe('');
+    enter();
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(1);
+    click('Previous draft');
+    expect(field().value).toBe('yh');
+  });
+
+  it('never parks a focused draft or moves text on Resume', async () => {
+    await openChat();
+    type('keep editing');
+    input().inputRef.current = { matches: (selector: string) => selector === ':focus' };
+    update(current);
+    receive(viewer);
+    expect(field().value).toBe('keep editing');
+    expect(input().connected).toBe(false);
+    input().inputRef.current = null;
+    click('Resume');
+    expect(field().value).toBe('');
+    type('separate');
+    expect(renderer.root.findAllByProps({ children: 'Previous draft' })).toHaveLength(0);
+    type('');
+    click('Previous draft');
+    expect(field().value).toBe('keep editing');
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps multiple old drafts separate across a second rollover and clears them with the session', async () => {
+    await openChat();
+    type('first');
+    update(current);
+    receive(viewer);
+    type('second');
+    update({ ...current, connectionIdentifier: 'yt-3' });
+    receive({ ...viewer, id: 'third', target: { kind: 'restream', platform: 'youtube', channelId: 'yt-3' } });
+    expect(field().value).toBe('');
+    const select = renderer.root.findByProps({ 'aria-label': 'Previous drafts' });
+    const first = select.findAllByType('option').find((option) => option.children.includes('yt-1'));
+    act(() => select.props.onChange({ target: { value: first?.props.value } }));
+    expect(field().value).toBe('first');
+    type('');
+    click('Previous draft');
+    expect(field().value).toBe('second');
+    click('Resume');
+    act(() => api.onClear?.());
+    expect(renderer.root.findAllByProps({ children: 'Previous draft' })).toHaveLength(0);
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  });
+
+  it('leaves the lock alone on ambiguous, unrelated and missing identities or a temporary disconnect', async () => {
+    await openChat();
+    type('keep');
+    for (const [index, replacement] of [[{ ...current, followKey: 'other' }], [{ ...current, followKey: undefined }],
+      [current, { ...current, connectionIdentifier: 'yt-3' }], [old, current], []].entries()) {
+      update(...replacement);
+      receive({ ...viewer, id: String(index) });
+      expect(input().target).toEqual(row.target);
+      expect(field().value).toBe('keep');
+    }
+    update(old);
+    enter();
+    expect(api.enqueueChatSend.mock.calls[0][0].target).toEqual(row.target);
+  });
+
   it('recovers before the next viewer message and only sends to the new event on explicit Enter', async () => {
     await openChat();
     update();

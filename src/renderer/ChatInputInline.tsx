@@ -6,6 +6,7 @@ interface Props {
   target?: ChatTarget;
   draftKey?: string;
   onDraftChange?: (hasText: boolean) => void;
+  inputRef?: React.RefObject<HTMLTextAreaElement | null>;
   following?: boolean;
   focusRequest?: number;
   authenticated: boolean;
@@ -71,6 +72,7 @@ export function ChatInputInline({
   target,
   draftKey = 'default',
   onDraftChange,
+  inputRef,
   following,
   focusRequest,
 }: Props): React.ReactElement | null {
@@ -85,7 +87,8 @@ export function ChatInputInline({
   const hasMessage = text.trim().length > 0 && text.trim() !== mention.trim();
   // Let a viewer draft be cleared to unlock Follow latest even if the old stream ended. — GPT-6.3 Astra
   const canType = connected || target?.kind === 'broadcast' || (!!target && !!drafts[draftKey]);
-  const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const localRef = useRef<HTMLTextAreaElement | null>(null);
+  const taRef = inputRef ?? localRef;
 
   useEffect(() => {
     const input = taRef.current;

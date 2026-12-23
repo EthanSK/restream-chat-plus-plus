@@ -51,7 +51,9 @@ In **All**, turn on **Follow latest** to select the channel of the last live vie
 
 This setting starts off and is saved. Typing locks the channel until the draft is sent or cleared. Choosing a channel pauses following until you send or click **Resume**. Use **Reply** for a specific message. Loading older messages, your own posts and hidden messages never drive this selection.
 
-When a new YouTube, X or Facebook stream replaces the last one, **Follow latest** switches to it automatically if Restream confirms one live match for the same account and channel. You don't need to wait for another viewer message. Replies, drafts and retries stay with the original chat. You can clear a draft even after the stream ends.
+When a new YouTube, X or Facebook stream replaces the last one, **Follow latest** switches an empty input to it automatically if Restream confirms one live match for the same account and channel. Replies and retries stay with the original chat.
+
+If you left a draft on the old stream, Chat++ sets it aside when a viewer chats on the new stream while you're away from the input, or when you send there via **Reply** or the channel button in **All**. If you're still editing, click **Resume** to follow live chat with an empty input. Use **Previous draft** to reopen the old text on its original channel. Drafts only last for this session. Chat++ never sends them automatically.
 
 Choose **All**, then **Broadcast** once to send several messages in a row. Each send clears the box and queues the message. Broadcast stays on in **All** until you click **Cancel broadcast**, even after restarting Chat++. Platform tabs and replies still send only to their own channel. Returning to **All** or finishing a reply brings Broadcast back. You can keep typing during a disconnect. When a channel reconnects, send the draft yourself.
 
