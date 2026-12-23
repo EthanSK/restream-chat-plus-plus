@@ -5,18 +5,23 @@ import { PLATFORM_LABELS, type ChatChannel, type ChatConnection, type ChatMessag
 type View = 'all' | Platform;
 type Selections = Partial<Record<View, ChatChannel>>;
 type Views = ReturnType<typeof useChatViews>;
-type FollowDraft = { channel: ChatChannel; key: string; followKey?: string };
+type Route = { channel: ChatChannel; followKey?: string };
+type FollowDraft = Route & { key: string };
 type FollowDrafts = { active?: FollowDraft; previous: FollowDraft[]; next: number };
 
-/** Keep reading, posting, and replying independent. Only the All composer can follow live chat. — GPT-6.3 Astra */
+/** Keep reading, posting, and replying independent. Only the All composer can follow viewers. — GPT-6.3 Astra */
 export function useChatViews(
   channels: ChatChannel[], canBroadcast: boolean,
   { followLatest, broadcastEnabled }: Pick<Settings, 'followLatest' | 'broadcastEnabled'>,
   onBroadcast: (enabled: boolean) => void, latest: ChatMessage | undefined, connections: ChatConnection[],
+  savedViewer?: ChatMessage,
 ) {
   const [session, setSession] = useState(0);
   const [view, setView] = useState<View>('all');
   const [selections, setSelections] = useState<Selections>({});
+  const [continuation, setContinuation] = useState<Route & { viewerId?: string }>();
+  const [restored, setRestored] = useState<Route & { viewerId: string }>();
+  const [tabs, setTabs] = useState<Partial<Record<View, Route & { locked: boolean }>>>({});
   const [replies, setReplies] = useState<Partial<Record<View, ChatTarget>>>({});
   const [drafts, setDrafts] = useState<FollowDrafts>({ previous: [], next: 0 });
   const autoDraft = drafts.active?.channel;
@@ -25,13 +30,42 @@ export function useChatViews(
   const manualDrafts = useRef(new Set<string>());
   const [focusRequest, setFocusRequest] = useState(0);
   const available = channels.filter((c) => view === 'all' || c.platform === view);
+  const tab = tabs[view];
   const single = view !== 'all' && available.length === 1 ? available[0] : undefined;
+  const tabChannel = tab ? (tab.locked ? tab.channel : currentRoute(tab, connections)) : single;
+  // Keep the identity on an empty tab through reconnects. Only a verified
+  // stream change may move it, and only after editing ends.
+  // Found by Claude Opus 5.6. Fixed by GPT-6.3 Astra.
+  useEffect(() => {
+    if (view !== 'all' && !selections[view] && single && !tab) {
+      setTabs((prev) => prev[view] ? prev : { ...prev, [view]: { ...remember(single, connections), locked: false } });
+    }
+  }, [view, single, tab, connections, selections]);
   // Broadcast stays on until explicitly cancelled. A reply or platform tab
   // temporarily takes priority and always has its own draft and destination.
   const broadcasting = view === 'all' && broadcastEnabled === true && !replies.all;
   const following = !broadcasting && view === 'all' && followLatest && !selections.all && !replies.all;
-  const automatic = followLatest ? followLatestChannel(latest, connections) : undefined;
-  const destination = selections[view] ?? (view === 'all' ? autoDraft ?? automatic : single);
+  const liveViewer = followLatestChannel(latest, connections);
+  const saved = incomingChannel(savedViewer);
+  // Cached rows don't prove a stream rollover. Only reuse the exact active route.
+  // A newer unaddressable viewer must never redirect a reply to an older one. — GPT-6.3 Astra
+  const exact = (route?: ChatChannel) => route && channels.find((c) => channelKey(c) === channelKey(route));
+  const match = exact(saved);
+  // Don't let a disconnect turn a restored YouTube draft into unaddressed
+  // text that could go to Twitch. Found by Claude Opus 5.6. Fixed by GPT-6.3 Astra.
+  useEffect(() => {
+    if (!savedViewer || !match) return;
+    if (restored?.viewerId !== savedViewer.id) setRestored({ ...remember(match, connections), viewerId: savedViewer.id });
+  }, [savedViewer, match, restored, connections]);
+  const cached = restored && restored.viewerId === savedViewer?.id ? currentRoute(restored, connections) : match;
+  const lastSend = continuation && continuation.viewerId === latest?.id ? currentRoute(continuation, connections) : undefined;
+  const fallback = lastSend ?? (latest ? liveViewer : cached);
+  const automatic = exact(liveViewer) ? liveViewer : fallback;
+  useEffect(() => {
+    if (continuation && (!followLatest || continuation.viewerId !== latest?.id)) setContinuation(undefined);
+  }, [followLatest, latest?.id, continuation]);
+  const allChannel = autoDraft ?? (followLatest ? automatic : undefined);
+  const destination = selections[view] ?? (view === 'all' ? allChannel : tabChannel);
   const target: ChatTarget | undefined = broadcasting ? { kind: 'broadcast' } : replies[view] ?? destination;
   const connected = target?.kind === 'broadcast' ? canBroadcast
     : !!target && available.some((c) => channelKey(c) === channelKey(target));
@@ -98,41 +132,66 @@ export function useChatViews(
     // Bind on the first edit, including IME composition. A disconnect must never redirect a draft.
     if (editingAuto) {
       if (hasText && drafts.active) return;
-      const followKey = target.kind === 'restream' ? connections.find((c) =>
-        c.platform === target.platform && c.connectionIdentifier === target.channelId && c.status === 'connected')?.followKey : undefined;
       if (!hasText && drafts.active?.key !== freshKey) focus();
-      setDrafts((prev) => ({ ...prev, active: hasText ? { channel: target, key: freshKey, followKey } : undefined }));
+      setDrafts((prev) => ({ ...prev, active: hasText ? { ...remember(target, connections), key: freshKey } : undefined }));
     } else if (view === 'all') {
       if (hasText) manualDrafts.current.add(channelKey(target));
       else manualDrafts.current.delete(channelKey(target));
-    } else if (hasText && !selections[view]) setSelections((prev) => ({ ...prev, [view]: target }));
+    } else if (!selections[view] && tab?.locked !== hasText) {
+      const route = remember(target, connections);
+      if (!route.followKey && tab && channelKey(target) === channelKey(tab.channel)) route.followKey = tab.followKey;
+      setTabs((prev) => ({ ...prev, [view]: { ...route, locked: hasText } }));
+    }
   };
   const afterSend = () => {
-    // Sending via Reply or a platform button used to bring back yesterday's
-    // disconnected Follow latest draft. Found and fixed by GPT-6.3 Astra.
-    if (view === 'all' && !editingAuto && target && target.kind !== 'broadcast' && verifiedSwitch &&
-        live && channelKey(target) === channelKey(live)) setDrafts(setAside);
+    // "Spam even before confirmation": resuming Follow latest after the first
+    // manual send used to drop the only destination until another viewer spoke.
+    // Keep the channel, never the reply or mention. Found and fixed by GPT-6.3 Astra.
+    if (view === 'all' && followLatest && !editingAuto && target && target.kind !== 'broadcast') {
+      if (!exact(liveViewer)) {
+        const channel = { ...target };
+        delete channel.replyTo;
+        setContinuation({ ...remember(channel, connections), viewerId: latest?.id });
+      }
+      // Sending via Reply or a platform button used to bring back yesterday's
+      // disconnected Follow latest draft. Found and fixed by GPT-6.3 Astra.
+      if (autoDraft && !exact(autoDraft)) setDrafts(setAside);
+    }
     if (target?.kind === 'broadcast') {
       // Keep Broadcast selected for back-to-back sends. Leaving it here used to
       // disable the input or silently restore a different channel. Found and fixed by GPT-6.3 Astra.
       focus();
     } else if (target?.replyTo) endReply();
-    else if (editingAuto) setDrafts((prev) => ({ ...prev, active: undefined }));
-    else if (view === 'all' && target) {
+    else if (editingAuto) {
+      setDrafts((prev) => ({ ...prev, active: undefined }));
+      // Switching Follow latest off mid-draft must leave the next send addressed.
+      // Found by Claude Opus 5.6. Fixed by GPT-6.3 Astra.
+      if (!followLatest && target) setSelections((prev) => ({ ...prev, all: target }));
+      focus();
+    } else if (view === 'all' && target) {
       manualDrafts.current.delete(channelKey(target));
       if (followLatest) select();
+      else focus();
+    } else {
+      if (tab?.locked && !selections[view]) setTabs((prev) => ({ ...prev, [view]: { ...tab, locked: false } }));
+      focus();
     }
   };
   return {
     view, switchView, target, connected, available, select, reply, endReply, afterSend,
-    startFollowing, toggleBroadcast, focusRequest, selections, replies,
+    startFollowing, toggleBroadcast, focusRequest, selections, replies, tabs,
     draftKey: editingAuto ? drafts.active?.key ?? freshKey : draftKey(view, target),
+    editorKey: view !== 'all' && !selections[view] && !replies[view] ? `${view}:automatic` : undefined,
+    waitingKey: draftKey(view),
     inputRef, canResume, resume, restore, previous: drafts.previous,
     followLatest, following, autoDraft, onDraftChange, session,
     reset: () => {
       setSession((n) => n + 1);
       manualDrafts.current.clear();
       setSelections({});
+      setContinuation(undefined);
+      setRestored(undefined);
+      setTabs({});
       setReplies({});
       setDrafts({ previous: [], next: 0 });
       setView('all');
@@ -141,7 +200,7 @@ export function useChatViews(
 }
 
 export function ChatViews({ views, platforms }: { views: Views; platforms: Platform[] }) {
-  const tabs = new Set<View>(['all', ...platforms, ...Object.keys(views.selections) as View[],
+  const tabs = new Set<View>(['all', ...platforms, ...Object.keys(views.tabs) as View[], ...Object.keys(views.selections) as View[],
     ...Object.keys(views.replies) as View[], views.view]);
   return (
     <nav className="chat-views" aria-label="Chat views">
@@ -245,7 +304,7 @@ export function ChatRecipient({ views, connections, onFollowLatest }: {
         {all && <label><input type="checkbox" checked={followLatest}
           onChange={(event) => onFollowLatest(event.target.checked)} />Follow latest</label>}
         <span role="status" className={status ? 'channel-offline' : undefined}>
-          {channel ? describe(channel) + status : following ? 'Waiting for a viewer message' : 'Choose a channel'}
+          {channel ? describe(channel) + status : 'Choose a channel'}
           {following && views.autoDraft && ' · Channel locked'}
         </span>
         {all && followLatest && (!following || views.canResume) &&
@@ -269,6 +328,19 @@ export function ChatRecipient({ views, connections, onFollowLatest }: {
 function followLatestChannel(message: ChatMessage | undefined, connections: ChatConnection[]): ChatChannel | undefined {
   const original = incomingChannel(message);
   return original && (replacementChannel(original, message?.followKey, connections) ?? original);
+}
+
+/** Only retain the verified account identity in memory. — GPT-6.3 Astra */
+function remember(channel: ChatChannel, connections: ChatConnection[]): Route {
+  const followKey = channel.kind === 'restream' ? connections.find((c) =>
+    c.platform === channel.platform && c.connectionIdentifier === channel.channelId && c.status === 'connected')?.followKey : undefined;
+  return { channel, followKey };
+}
+
+/** Empty composers may follow a verified stream change. Frozen sends never do.
+ * Found by Claude Opus 5.6. Fixed by GPT-6.3 Astra. */
+function currentRoute({ channel, followKey }: Route, connections: ChatConnection[]) {
+  return replacementChannel(channel, followKey, connections) ?? channel;
 }
 
 function replacementChannel(original: ChatChannel, followKey: string | undefined, connections: ChatConnection[]) {

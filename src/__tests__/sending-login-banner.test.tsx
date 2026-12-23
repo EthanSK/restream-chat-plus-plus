@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   setSettings: vi.fn(),
   getSettings: vi.fn<() => Promise<Settings>>(),
   authStatus: vi.fn(),
+  pushAuth: undefined as ((value: { authenticated: boolean }) => void) | undefined,
   direct: vi.fn(),
   pushSettings: undefined as ((settings: Settings) => void) | undefined,
   pushConnections: undefined as ((connections: ChatConnection[]) => void) | undefined,
@@ -35,7 +36,11 @@ vi.mock('../renderer/api', async () => {
       connectionIdentifier, platform: 'youtube', status: 'connected', channelName: 'Channel',
     })),
     getDirectChatConnections: api.direct.mockResolvedValue([{ provider: 'twitch', status: 'connected', accountId: '42' }]), getUpdateStatus: async () => null,
-    onAuthStatus: noopSubscription, onConnectionState: noopSubscription,
+    onAuthStatus: (callback: typeof api.pushAuth) => {
+      api.pushAuth = callback;
+      return noopSubscription();
+    },
+    onConnectionState: noopSubscription,
     onConnections: (callback: (connections: ChatConnection[]) => void) => {
       api.pushConnections = callback;
       return noopSubscription();
@@ -467,6 +472,284 @@ it('follows visible live viewer messages only, pins drafts and resumes after sen
   expect(input().target).toBeUndefined();
 });
 
+describe('Follow latest at startup and between sends', () => {
+  const youtube = { id: 'saved', username: 'Grace', platform: 'youtube', text: 'hi', ts: 1,
+    target: { kind: 'restream', platform: 'youtube', channelId: 'yt-1' } } satisfies ChatMessage;
+  const twitch: ChatMessage = { ...youtube, id: 'live', platform: 'twitch',
+    target: { kind: 'direct', platform: 'twitch', channelId: '42' } };
+  const settings = { ...DEFAULT_SETTINGS, followLatest: true };
+  const field = () => renderer.root.findByType('textarea').props;
+  const input = () => renderer.root.findByType(ChatInputInline).props;
+  const button = () => renderer.root.findByProps({ 'aria-label': 'Send' }).props;
+  const type = (value: string) => act(() => field().onChange({ target: { value } }));
+  const enter = () => act(() => field().onKeyDown({ key: 'Enter', preventDefault: vi.fn() }));
+  const receive = (message: ChatMessage) => act(() => api.onChat?.(message));
+  const feed = () => renderer.root.findByType(ChatFeed).props;
+  async function start(config = settings) {
+    api.getSettings.mockResolvedValueOnce(config);
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+  }
+
+  it('queues repeated YouTube sends before any acknowledgement or viewer, then follows the next viewer', async () => {
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [] });
+    await start();
+    chooseDestination('restream:youtube:yt-1');
+    for (let i = 0; i < 5; i++) {
+      expect(field().disabled).toBe(false);
+      type('again');
+      expect(button().disabled).toBe(false);
+      if (i % 2) act(() => button().onClick());
+      else enter();
+      expect(field().value).toBe('');
+      expect(input().target).toMatchObject(youtube.target);
+    }
+    const sent = api.enqueueChatSend.mock.calls.map(([payload]) => payload);
+    expect(new Set(sent.map((p) => p.clientId)).size).toBe(5);
+    for (const p of sent) expect(p.target).toMatchObject(youtube.target);
+    receive({ ...youtube, self: true });
+    type('still YouTube');
+    receive(twitch);
+    act(() => api.onStatus?.({ clientId: sent[0].clientId, status: 'retrying', attempt: 2, maxAttempts: 5 }));
+    expect(field().value).toBe('still YouTube');
+    enter();
+    expect(api.enqueueChatSend.mock.calls[5][0].target).toMatchObject(youtube.target);
+    expect(input().target).toEqual(twitch.target);
+  });
+
+  it('starts on the last eligible saved viewer without replaying history or letting pagination redirect sends', async () => {
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [
+      { ...twitch, username: 'bot' }, { ...twitch, text: 'ignored' },
+      { ...twitch, username: 'hidden' }, { ...twitch, self: true },
+    ], nextBefore: 51 }).mockResolvedValueOnce({ messages: [youtube] });
+    await start({ ...settings, hiddenUsers: ['hidden'], filters: {
+      ...settings.filters, notifications: { ...settings.filters.notifications, ignoreRegex: ['^ignored$'] },
+      tts: { ...settings.filters.tts, ignoreUsernameRegex: ['^bot$'] },
+    } });
+    expect(input().target).toMatchObject(youtube.target);
+    expect(api.loadOlderChatMessages).toHaveBeenNthCalledWith(2, 51);
+    expect(feed().messages).toEqual([]);
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [twitch] });
+    await act(async () => feed().historyControls.loadOlder());
+    expect(input().target).toMatchObject(youtube.target);
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+    type('first'); enter();
+    type('second'); enter();
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(2);
+    receive(twitch);
+    expect(input().target).toEqual(twitch.target);
+  });
+
+  it.each(['first viewer', 'manual channel'])('keeps typing before a destination and binds once on %s', async (route) => {
+    api.loadOlderChatMessages.mockRejectedValueOnce(new Error('cache unavailable'));
+    await start();
+    expect(field().disabled).toBe(false);
+    type('early'); enter();
+    expect(button().disabled).toBe(true);
+    chooseDestination('broadcast');
+    expect(field().value).toBe('');
+    act(() => renderer.root.findByProps({ children: 'Cancel broadcast' }).props.onClick());
+    expect(field().value).toBe('early');
+    if (route === 'first viewer') receive(youtube);
+    else chooseDestination('restream:youtube:yt-1');
+    receive(twitch);
+    expect(field().value).toBe('early');
+    expect(input().target).toMatchObject(youtube.target);
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+    enter();
+    expect(api.enqueueChatSend.mock.calls[0][0].target).toMatchObject(youtube.target);
+    expect(input().target).toEqual(twitch.target);
+  });
+
+  it.each(['live', 'clear', 'manual send'])('ignores a late cache response after %s', async (mode) => {
+    let finish!: (page: ChatHistoryPage) => void;
+    api.loadOlderChatMessages.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await start();
+    if (mode === 'live') receive(twitch);
+    else if (mode === 'clear') act(() => api.onClear?.());
+    else {
+      act(() => renderer.root.findByProps({ 'aria-label': 'Twitch · Direct · 42' }).props.onClick());
+      type('hello'); enter();
+    }
+    await act(async () => finish({ messages: [youtube] }));
+    expect(input().target).toEqual(mode === 'clear' ? undefined : twitch.target);
+  });
+
+  it('never guesses across unknown, stale or replaced saved destinations, and reconnects the exact one', async () => {
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [twitch, { ...youtube,
+      target: { kind: 'restream', platform: 'youtube', channelId: 'gone' } }] });
+    await start();
+    expect(input().target).toBeUndefined();
+    type('early'); enter();
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+    act(() => api.pushConnections?.([{ platform: 'youtube', connectionIdentifier: 'gone',
+      connectionUuid: 'original', eventSourceId: 1, status: 'connected', updatedAt: 2 }]));
+    expect(field().value).toBe('early');
+    expect(input().connected).toBe(true);
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  });
+
+  it('leaves unknown saved viewers unaddressed and never repeats the mention after a reply', async () => {
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [twitch, { ...youtube, target: undefined }] });
+    await start();
+    expect(input().target).toBeUndefined();
+    act(() => feed().onReply(youtube));
+    type('@Grace hey'); enter();
+    expect(input().target).toEqual(youtube.target);
+    expect(field().value).toBe('');
+    type('also'); enter();
+    expect(api.enqueueChatSend.mock.calls[0][0].target).toMatchObject({ replyTo: { messageId: 'saved' } });
+    expect(api.enqueueChatSend.mock.calls[1][0].target).toEqual(youtube.target);
+    receive({ ...twitch, target: undefined });
+    expect(input().target).toBeUndefined();
+    expect(field().disabled).toBe(false);
+  });
+
+  it('drops the restored channel after silencing the saved viewer, even after a send', async () => {
+    api.loadOlderChatMessages.mockResolvedValue({ messages: [twitch, youtube] });
+    await start();
+    type('hi'); enter();
+    await act(async () => api.pushSettings?.(setSilencedUser(settings, 'Grace', true)));
+    expect(input().target).toBeUndefined();
+    expect(field().disabled).toBe(false);
+    api.loadOlderChatMessages.mockReset();
+  });
+
+  it('uses current auth and Follow latest when startup replies arrive out of order', async () => {
+    let auth!: (value: { authenticated: boolean }) => void;
+    let config!: (value: Settings) => void;
+    api.authStatus.mockReturnValueOnce(new Promise((resolve) => { auth = resolve; }));
+    api.getSettings.mockReturnValueOnce(new Promise((resolve) => { config = resolve; }));
+    api.direct.mockResolvedValueOnce([]);
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [youtube] });
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+    act(() => api.pushAuth?.({ authenticated: true }));
+    await act(async () => auth({ authenticated: false }));
+    act(() => api.pushSettings?.(settings));
+    await act(async () => config(DEFAULT_SETTINGS));
+    expect(input().target).toMatchObject(youtube.target);
+    expect(field().disabled).toBe(false);
+  });
+
+  it('keeps a direct-only draft through a late startup snapshot and a reconnect', async () => {
+    let finish!: (channels: DirectChatConnection[]) => void;
+    api.authStatus.mockResolvedValueOnce({ authenticated: false });
+    api.direct.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [] });
+    await start();
+    const direct = [{ provider: 'twitch', accountId: '42', status: 'connected' }] as DirectChatConnection[];
+    act(() => api.pushDirect?.(direct));
+    type('early');
+    await act(async () => finish([]));
+    expect(renderer.root.findAllByProps({ 'aria-label': 'Twitch · Direct · 42' })).toHaveLength(1);
+    act(() => api.pushDirect?.([]));
+    expect(field().value).toBe('early');
+    enter();
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+    act(() => api.pushDirect?.(direct));
+    receive(twitch);
+    expect(field().value).toBe('early');
+    enter();
+    expect(api.enqueueChatSend.mock.calls[0][0].target).toEqual(twitch.target);
+  });
+
+  it('keeps unaddressed typing per view with Follow latest off', async () => {
+    await start({ ...settings, followLatest: false });
+    type('all');
+    const tab = (label: string) => act(() => renderer.root.findByProps({ 'aria-label': 'Chat views' })
+      .findAllByType('button').find((item) => item.children.includes(label))?.props.onClick());
+    tab('YouTube');
+    expect(field().value).toBe('');
+    type('separate');
+    chooseDestination('restream:youtube:yt-2');
+    expect(field().value).toBe('separate');
+    enter();
+    tab('All');
+    expect(field().value).toBe('all');
+    chooseDestination('restream:youtube:yt-1');
+    expect(field().value).toBe('all');
+    enter();
+    expect(api.enqueueChatSend.mock.calls.map(([p]) => p.text)).toEqual(['separate', 'all']);
+  });
+
+  it('queues on the exact channel during its retry, stops on terminal failure and never guesses', async () => {
+    await start();
+    chooseDestination('restream:youtube:yt-1');
+    type('one'); enter();
+    const first = api.enqueueChatSend.mock.calls[0][0];
+    act(() => api.onStatus?.({ clientId: first.clientId, status: 'retrying', attempt: 2, maxAttempts: 5 }));
+    act(() => api.pushConnections?.([]));
+    type('two'); enter();
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(2);
+    expect(api.enqueueChatSend.mock.calls[1][0].target).toEqual(first.target);
+    act(() => api.onStatus?.({ clientId: first.clientId, status: 'failed', reason: 'destination-send-failed' }));
+    type('three'); enter();
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(2);
+    expect(field().value).toBe('three');
+    act(() => api.pushConnections?.([{ platform: 'youtube', connectionIdentifier: 'other',
+      connectionUuid: 'other', eventSourceId: 1, status: 'connected', updatedAt: 3 }]));
+    enter();
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks held Enter on a restored broadcast but accepts the next separate press', async () => {
+    await start();
+    chooseDestination('broadcast');
+    type('private draft');
+    act(() => feed().onReply(youtube));
+    type('@Grace hi'); enter();
+    expect(field().value).toBe('private draft');
+    const preventDefault = vi.fn();
+    act(() => field().onKeyDown({ key: 'Enter', repeat: true, preventDefault }));
+    expect(preventDefault).toHaveBeenCalled();
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(1);
+    enter();
+    expect(api.enqueueChatSend.mock.calls[1][0].target).toEqual({ kind: 'broadcast' });
+  });
+
+  it('does not redirect a draft started during a saved-channel disconnect', async () => {
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [youtube] });
+    await start();
+    act(() => api.pushConnections?.([]));
+    type('youtube only');
+    receive(twitch);
+    enter();
+    expect(field().value).toBe('youtube only');
+    expect(input().target).toMatchObject(youtube.target);
+    expect(api.enqueueChatSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps a chosen channel after turning off Follow latest mid-draft', async () => {
+    await start();
+    receive(youtube);
+    type('hi');
+    act(() => api.pushSettings?.({ ...settings, followLatest: false }));
+    enter();
+    receive(twitch);
+    type('again'); enter();
+    expect(api.enqueueChatSend).toHaveBeenCalledTimes(2);
+    expect(api.enqueueChatSend.mock.calls[1][0].target).toMatchObject(youtube.target);
+  });
+
+  it('never reopens previous chat to change destination after live chat takes over', async () => {
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [twitch] });
+    await start();
+    receive({ ...youtube, username: 'live viewer' });
+    await act(async () => api.pushSettings?.(setSilencedUser(settings, 'live viewer', true)));
+    expect(api.loadOlderChatMessages).toHaveBeenCalledTimes(1);
+    expect(input().target).toBeUndefined();
+  });
+
+  it('still initialises connections and the input when the first auth read fails', async () => {
+    api.authStatus.mockRejectedValueOnce(new Error('test'));
+    api.direct.mockResolvedValueOnce([]);
+    api.loadOlderChatMessages.mockResolvedValueOnce({ messages: [youtube] });
+    await start();
+    await act(async () => api.pushAuth?.({ authenticated: true }));
+    expect(input().target).toMatchObject(youtube.target);
+    expect(field().disabled).toBe(false);
+  });
+});
+
 describe('Follow latest across live events', () => {
   const old: ChatConnection = {
     connectionIdentifier: 'yt-1', connectionUuid: 'old', platform: 'youtube', eventSourceId: 13,
@@ -495,6 +778,27 @@ describe('Follow latest across live events', () => {
     target: { kind: 'restream', platform: 'youtube', channelId: 'yt-2', name: 'Channel' } };
   const click = (label: string) => act(() => renderer.root.findByProps({ children: label }).props.onClick());
   const receive = (message: ChatMessage) => act(() => api.onChat?.(message));
+
+  it.each(['platform', 'All'])('only follows verified replacements after a %s send before any viewer', async (mode) => {
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+    act(() => api.pushSettings?.({ ...DEFAULT_SETTINGS, followLatest: true }));
+    update(old);
+    if (mode === 'platform') act(() => renderer.root.findByProps({ 'aria-label': 'Chat views' })
+      .findByProps({ children: 'YouTube' }).props.onClick());
+    else act(() => renderer.root.findByProps({ 'aria-label': 'YouTube · Restream · Channel' }).props.onClick());
+    type('old'); enter();
+    const key = input().editorKey;
+    update();
+    expect(input().editorKey).toEqual(key);
+    update({ ...current, followKey: 'other-account' });
+    expect(input().connected).toBe(false);
+    update(current);
+    expect(input().editorKey).toEqual(key);
+    expect(input().target.channelId).toBe('yt-2');
+    expect(api.enqueueChatSend.mock.calls[0][0].target).toEqual(row.target);
+    type('new'); enter();
+    expect(api.enqueueChatSend.mock.calls[1][0].target).toEqual(viewer.target);
+  });
 
   it('sets an old draft aside when a viewer chats on the verified next stream', async () => {
     await openChat();

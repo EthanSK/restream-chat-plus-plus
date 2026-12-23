@@ -1,5 +1,16 @@
 # Learnings
 
+## Follow latest on startup and between sends — 23 December 2026
+
+Test the second send with no live viewer and no delivery acknowledgement.
+After restart, All had an empty live feed. Finishing a manual send cleared
+its destination and disabled typing even with a healthy queue. Use the same
+viewer filters for startup and live chat, require exact saved route identity
+and keep scrolling independent. Keep the explicit channel ready until live
+chat takes over. Allow typing even without a route, keep Send gated and
+never carry unaddressed text into Broadcast or Reply. Check keyboard focus
+in a real renderer, including after pressing the Send button.
+
 ## Follow latest after a separate send — 23 December 2026
 
 The feed can show a confirmed YouTube send while the input shows the same

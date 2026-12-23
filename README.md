@@ -47,9 +47,11 @@ Click **Reply** next to a message to send to its original channel. Direct Twitch
 
 Under **Send to**, click a platform to write there without changing the feed. When both routes are available, the platform button starts with Direct. Use the arrow for Restream or another account. Check the route and account below the buttons. Hover over an unavailable platform to see why.
 
-In **All**, turn on **Follow latest** to select the channel of the last live viewer message that passes your filters. If the message or username matches a text-to-speech or notification ignore rule, it stays visible and Follow latest skips it. If every live message is ignored, no channel is selected automatically.
+In **All**, turn on **Follow latest** to select the channel of the last viewer message that passes your filters. If the message or username matches a text-to-speech or notification ignore rule, it stays visible and Follow latest skips it. After a restart, Chat++ checks saved chat for the last eligible viewer and uses their channel only if the exact connection is available.
 
-This setting starts off and is saved. Typing locks the channel until the draft is sent or cleared. Choosing a channel pauses following until you send or click **Resume**. Use **Reply** for a specific message. Loading older messages, your own posts and hidden messages never drive this selection.
+You can type before a channel is ready. Choose a channel or wait for a viewer, then press Enter to send. Your draft stays on that channel until you send or clear it. Each press queues a message immediately, so you can keep typing and sending while earlier messages are pending. If Restream reconnects during a send, you can still queue another message for that same channel. Delivery waits for the exact channel and can fail if it stays offline.
+
+This setting starts off and is saved. Choosing a channel pauses following until you send or click **Resume**. Use **Reply** for a specific message. If there’s no live viewer to follow after you send, Chat++ keeps that channel ready for the next message without repeating the reply. Loading older messages, your own posts and hidden messages never select a different channel.
 
 When a new YouTube, X or Facebook stream replaces the last one, **Follow latest** switches an empty input to it automatically if Restream confirms one live match for the same account and channel. Replies and retries stay with the original chat.
 

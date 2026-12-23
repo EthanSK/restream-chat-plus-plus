@@ -26,7 +26,7 @@ import {
   shouldRenderBootOverlay,
 } from './auth-bootstate';
 import { ChatSourcesBar } from './ChatSourcesBar';
-import { connectedChannels } from '../shared/chat-target';
+import { channelKey, connectedChannels } from '../shared/chat-target';
 import { byPlatform, ChatViews, ChatRecipient, useChatViews } from './ChatViews';
 import { ChatFeed } from './ChatFeed';
 import { ChatInputInline } from './ChatInputInline';
@@ -48,7 +48,7 @@ import type { ViewerStatsSnapshot } from '../shared/viewer-stats-core';
 // used by SettingsDrawer directly).
 import { shouldProceedWithSignOut } from './auth-guards';
 import { clearChatMessages } from './chat-actions';
-import { useChatHistory } from './useChatHistory';
+import { useChatHistory, useStartupViewer } from './useChatHistory';
 import {
   addHiddenUser,
   applyMessageFilters,
@@ -88,7 +88,7 @@ interface SendNotice {
 
 export function App(): React.ReactElement {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const { history, loadOlderMessages, resetHistory } = useChatHistory();
+  const { history, loadOlderMessages, resetHistory, cleared } = useChatHistory();
   const [auth, setAuth] = useState<AuthStatus>({ authenticated: false });
   // v0.1.71 cold-start flicker fix (voice 4198, 2026-05-26).
   //
@@ -228,11 +228,10 @@ export function App(): React.ReactElement {
     () => compileHiddenUsersSet(settings.hiddenUsers ?? []),
     [settings.hiddenUsers],
   );
-  // Only the live feed can drive Follow latest. Paging through saved chat must never change Send to.
-  const latest = useMemo(() => {
-    if (!settings.followLatest) return;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i];
+  // Live chat and startup use the same ignore rules. Paging never changes Send to. — GPT-6.3 Astra
+  const findViewer = useCallback((rows: ChatMessage[]) => {
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const message = rows[i];
       if (message.self || settings.filter.platforms[message.platform] === false ||
           isHiddenUser(message.username, hiddenUsersSet)) continue;
       // Use the current badge rules for "last non-ignored" so Unsilence works immediately.
@@ -240,11 +239,28 @@ export function App(): React.ReactElement {
       const flags = getMessageFilterFlags(message);
       if (!flags.ignoredByTts && !flags.ignoredByNotifications) return message;
     }
-  }, [messages, settings.followLatest, settings.filter.platforms, hiddenUsersSet, getMessageFilterFlags]);
+  }, [settings.filter.platforms, hiddenUsersSet, getMessageFilterFlags]);
+  const latest = useMemo(() => settings.followLatest ? findViewer(messages) : undefined,
+    [settings.followLatest, findViewer, messages]);
+  // Once live chat takes over, a filter change must not revive an older session.
+  // Found by Claude Opus 5.6. Fixed by GPT-6.3 Astra.
+  const [receivedViewer, setReceivedViewer] = useState(false);
+  useEffect(() => { if (latest) setReceivedViewer(true); }, [latest]);
+  const savedViewer = useStartupViewer(
+    settingsLoaded && sessionStarted && settings.followLatest && !latest && !receivedViewer && !cleared, findViewer);
   const views = useChatViews(channels, hasDirect || activeRestream.some((c) => c.status === 'connected'),
-    settings, (broadcastEnabled) => void updateSettings({ ...settings, broadcastEnabled }), latest, activeRestream);
+    settings, (broadcastEnabled) => void updateSettings({ ...settings, broadcastEnabled }), latest, activeRestream, savedViewer);
   // Don't let a click during startup overwrite saved destinations with defaults.
-  const showComposer = settingsLoaded && (auth.authenticated || hasDirect || (sessionStarted && !!views.target));
+  const showComposer = settingsLoaded && (auth.authenticated || hasDirect || sessionStarted);
+  // A retry briefly empties Restream's connection list. Queue another message
+  // only for the exact route already in flight. The worker still checks that
+  // account before delivery. Found by Claude Opus 5.6. Fixed by GPT-6.3 Astra.
+  const [onlineSendId, setOnlineSendId] = useState<string>();
+  const route = views.target;
+  const canEnqueue = views.connected || (auth.authenticated && route?.kind === 'restream' && !route.replyTo &&
+    ['connecting', 'reconnecting', 'connected'].includes(conn.status) && !activeRestream.length &&
+    messages.some((m) => m.id === onlineSendId && m.self && (m.pendingSend === 'sending' || m.pendingSend === 'retrying') &&
+      m.target?.kind === 'restream' && channelKey(m.target) === channelKey(route)));
   const showSendNotice = (text: string, needsLogin = false, clientId?: ChatMessage['id']): void => {
     // The id makes repeated identical failures visible as fresh state changes.
     // Without it, two consecutive `no-session-cookies` bails would set the
@@ -384,6 +400,10 @@ export function App(): React.ReactElement {
   // Init: load auth + settings + current connection state, subscribe to events.
   useEffect(() => {
     let alive = true;
+    // Ignore a slow initial snapshot if a newer connection event arrived during the request.
+    // Found and fixed by GPT-6.3 Astra.
+    let authPushed = false, settingsPushed = false;
+    let statusRevision = 0, connectionsRevision = 0, directRevision = 0;
     // v0.1.71 — arm the slow + fail timers BEFORE we await the initial
     // `rcpp.authStatus()`. If the main process is healthy, the await
     // resolves within ~1-2s and `applyAuthStatus` clears both timers
@@ -400,15 +420,19 @@ export function App(): React.ReactElement {
       setAuthBoot((prev) => reduceAuthBootOnFailTimeout(prev));
     }, AUTH_BOOT_FAIL_THRESHOLD_MS);
     (async () => {
-      const a = await rcpp.authStatus();
+      // A rejected auth read must not skip settings and leave a successful
+      // Try again without a composer. Found by Claude Opus 5.6. Fixed by GPT-6.3 Astra.
+      try {
+        const a = await rcpp.authStatus();
+        if (alive && !authPushed) applyAuthStatus(a);
+      } catch (err) {
+        console.error('[App] initial auth check failed', err);
+      }
       if (!alive) return;
-      // applyAuthStatus replaces setAuth + clears the boot timers — DO
-      // NOT call setAuth(a) directly here, that would leave the spinner
-      // overlay stuck on screen until the next push.
-      applyAuthStatus(a);
+      settingsPushed = false;
       const s = await rcpp.getSettings();
       if (!alive) return;
-      setSettings(s);
+      if (!settingsPushed) setSettings(s);
       setSettingsLoaded(true);
       // v0.1.81 — fetch the native OS voice list from main (cached there) for
       // the Settings dropdown. No renderer speech engine to construct anymore.
@@ -432,9 +456,10 @@ export function App(): React.ReactElement {
       // This is the fix for the status-dot-says-idle / feed-says-listening
       // mismatch (bug #1).
       try {
+        const revision = statusRevision;
         const initialConn = await rcpp.connectionState();
         if (!alive) return;
-        setConn(initialConn);
+        if (revision === statusRevision) setConn(initialConn);
       } catch (err) {
         console.error('[App] failed to fetch initial conn state', err);
       }
@@ -443,16 +468,18 @@ export function App(): React.ReactElement {
       // delivers UPDATES, so if Restream replayed its current set BEFORE
       // we attached `onConnections`, the channels panel would stay empty.
       try {
+        const revision = connectionsRevision;
         const initialConnections = await rcpp.getConnections();
         if (!alive) return;
-        setConnections(initialConnections);
+        if (revision === connectionsRevision) setConnections(initialConnections);
       } catch (err) {
         console.error('[App] failed to fetch initial connections', err);
       }
       try {
+        const revision = directRevision;
         const initialDirectConnections = await rcpp.getDirectChatConnections?.();
         if (!alive) return;
-        if (initialDirectConnections) setDirectConnections(initialDirectConnections);
+        if (initialDirectConnections && revision === directRevision) setDirectConnections(initialDirectConnections);
       } catch (err) {
         console.error('[App] failed to fetch direct chat connections', err);
       }
@@ -484,11 +511,11 @@ export function App(): React.ReactElement {
     // v0.1.71 — push channel goes through applyAuthStatus too so the
     // very FIRST AUTH_STATUS (whichever source wins the race — initial
     // pull or did-finish-load push) tears down the cold-start spinner.
-    const offAuth = rcpp.onAuthStatus(applyAuthStatus);
-    const offConn = rcpp.onConnectionState(setConn);
-    const offConnections = rcpp.onConnections(setConnections);
+    const offAuth = rcpp.onAuthStatus((next) => { authPushed = true; applyAuthStatus(next); });
+    const offConn = rcpp.onConnectionState((next) => { statusRevision++; setConn(next); });
+    const offConnections = rcpp.onConnections((next) => { connectionsRevision++; setConnections(next); });
     const offDirectConnections =
-      rcpp.onDirectChatConnections?.(setDirectConnections) ?? (() => undefined);
+      rcpp.onDirectChatConnections?.((next) => { directRevision++; setDirectConnections(next); }) ?? (() => undefined);
     // v0.1.94 — live viewer-count pushes. Optional-chained (see the pull
     // above); falls back to a no-op unsubscriber for old preloads/mocks.
     const offViewerStats =
@@ -686,6 +713,7 @@ export function App(): React.ReactElement {
     // own, so MCP voice/volume/rate changes take effect on the next message
     // with no renderer involvement.
     const offSettingsPush = rcpp.onSettingsPush((next) => {
+      settingsPushed = true;
       setSettings(next);
     });
     const offUpdate = rcpp.onUpdateStatus((info) => {
@@ -753,9 +781,11 @@ export function App(): React.ReactElement {
   // eventual WS echo arrives with that same id and the `onChatMessage`
   // listener above replaces the placeholder in place.
   const handleInlineSend = (text: string): void => {
-    const { target, connected } = views;
-    if (!target || !connected) return;
+    const { target } = views;
+    if (!target || !canEnqueue) return;
     const clientId = mintChatClientId();
+    // A queued follow-up can't extend this allowance after the original fails. — GPT-6.3 Astra
+    if (views.connected) setOnlineSendId(clientId);
     const optimistic: ChatMessage = {
       id: clientId,
       platform: target.kind === 'broadcast' ? 'unknown' : target.platform,
@@ -1362,10 +1392,11 @@ export function App(): React.ReactElement {
         key={views.session}
         onDraftChange={views.onDraftChange}
         inputRef={views.inputRef}
-        following={views.following}
         authenticated={showComposer}
-        connected={views.connected}
+        connected={canEnqueue}
         draftKey={views.draftKey}
+        editorKey={views.editorKey}
+        waitingKey={views.waitingKey}
         focusRequest={views.focusRequest}
         target={views.target}
         onSend={handleInlineSend}

@@ -1,13 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { ChatTarget } from '../shared/types';
 
 interface Props {
   target?: ChatTarget;
   draftKey?: string;
+  editorKey?: string;
+  waitingKey?: string;
   onDraftChange?: (hasText: boolean) => void;
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
-  following?: boolean;
   focusRequest?: number;
   authenticated: boolean;
   connected: boolean;
@@ -71,31 +72,48 @@ export function ChatInputInline({
   onSend,
   target,
   draftKey = 'default',
+  editorKey,
+  waitingKey,
   onDraftChange,
   inputRef,
-  following,
   focusRequest,
 }: Props): React.ReactElement | null {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const mention = target?.kind === 'restream' && target.replyTo
     ? `@${target.replyTo.username.replace(/^@/, '').replace(/\s+/g, ' ')} ` : '';
-  const text = drafts[draftKey] ?? mention;
+  // A draft begun before a viewer arrives belongs only to this view. Bind it
+  // once to the first usable channel, never to Broadcast or a reply, and never
+  // overwrite a saved draft. Found and fixed by GPT-6.3 Astra.
+  const waiting = waitingKey && drafts[waitingKey];
+  const adopt = waiting && target && target.kind !== 'broadcast' && !target.replyTo && !drafts[draftKey];
+  const slot = waitingKey && (!target || adopt) ? waitingKey : draftKey;
+  const text = drafts[slot] ?? mention;
+  useLayoutEffect(() => {
+    if (!adopt || !connected || !waitingKey || !waiting) return;
+    onDraftChange?.(true);
+    setDrafts((prev) => {
+      const next = { ...prev, [draftKey]: waiting };
+      delete next[waitingKey];
+      return next;
+    });
+  }, [adopt, connected, waitingKey, waiting, draftKey, onDraftChange]);
+  const trackEdit = (hasText: boolean) => {
+    if (slot === draftKey) onDraftChange?.(hasText);
+  };
   const setText = (value: string) => {
-    onDraftChange?.(value.length > 0);
-    setDrafts((prev) => ({ ...prev, [draftKey]: value }));
+    trackEdit(value.length > 0);
+    setDrafts((prev) => ({ ...prev, [slot]: value }));
   };
   const hasMessage = text.trim().length > 0 && text.trim() !== mention.trim();
-  // Let a viewer draft be cleared to unlock Follow latest even if the old stream ended. — GPT-6.3 Astra
-  const canType = connected || target?.kind === 'broadcast' || (!!target && !!drafts[draftKey]);
   const localRef = useRef<HTMLTextAreaElement | null>(null);
   const taRef = inputRef ?? localRef;
 
   useEffect(() => {
     const input = taRef.current;
-    if (!input || !focusRequest || !canType) return;
+    if (!input || !focusRequest) return;
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
-  }, [focusRequest, canType]);
+  }, [focusRequest]);
 
   // Auto-grow the textarea height as the user types (cap at 6 visible lines
   // ~= 144px). v0.1.34: bumped from 4 lines (96px) since the separate
@@ -143,7 +161,7 @@ export function ChatInputInline({
   //
   // Guards (avoid stealing focus in a way that would annoy the user):
   //   - No textarea mounted yet (`taRef.current` null, e.g. signed out) → skip.
-  //   - A Broadcast draft stays editable through reconnects. Only sending
+  //   - Typing stays available through startup and reconnects. Only sending
   //     requires a connected destination. Found and fixed by GPT-6.3 Astra.
   //   - The user has an active (non-collapsed) text selection — e.g. they
   //     highlighted a chat message to copy it — → skip so we don't blow away
@@ -229,30 +247,30 @@ export function ChatInputInline({
     // (Slack/Discord muscle memory).
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
       e.preventDefault();
-      doSend();
+      // Holding Enter after Reply must not publish a restored Broadcast draft.
+      // Found by Claude Opus 5.6. Fixed by GPT-6.3 Astra.
+      if (!e.repeat) doSend();
     }
   };
 
-  const placeholder = connected
-    ? target?.kind === 'broadcast' ? 'Message all connected channels' : 'Write a message'
-    : target ? 'Waiting for this channel to reconnect…'
-    : following ? 'Waiting for a viewer message' : 'Choose a channel or click Reply';
+  const placeholder = target && !connected ? 'Waiting for this channel to reconnect…'
+    : target?.kind === 'broadcast' ? 'Message all connected channels' : 'Write a message';
 
   return (
     <div className="chat-input chat-input-inline">
       <textarea
-        key={draftKey}
+        key={editorKey ?? draftKey}
         ref={taRef}
         className="chat-input-text"
         value={text}
         placeholder={placeholder}
         aria-description="Enter to send, Shift+Enter for a new line"
-        onCompositionStart={() => onDraftChange?.(true)}
-        onCompositionEnd={(e) => onDraftChange?.(!!e.currentTarget.value)}
+        onCompositionStart={() => trackEdit(true)}
+        onCompositionEnd={(e) => trackEdit(!!e.currentTarget.value)}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         rows={1}
-        disabled={!canType}
+        disabled={false}
         aria-label="Chat message"
       />
       <button
